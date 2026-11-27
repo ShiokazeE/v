@@ -1,11 +1,11 @@
 :root {
   --bg-dark: #040406;
-  --text-main: rgba(236, 228, 212, 0.88);
-  --text-dim: rgba(214, 202, 182, 0.48);
-  --text-faint: rgba(214, 202, 182, 0.24);
-  --accent-warm: rgba(232, 198, 128, 0.86);
-  --accent-blood: rgba(186, 46, 62, 0.85);
-  --border-subtle: rgba(230, 218, 196, 0.12);
+  --text-main: rgba(238, 230, 214, 0.90);
+  --text-dim: rgba(214, 202, 182, 0.52);
+  --text-faint: rgba(214, 202, 182, 0.28);
+  --accent-warm: rgba(236, 202, 130, 0.90);
+  --accent-blood: rgba(196, 46, 62, 0.88);
+  --border-subtle: rgba(230, 218, 196, 0.13);
   --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, "Courier New", monospace;
 }
 
@@ -62,7 +62,7 @@ body.custom-cursor select {
   pointer-events: none;
 }
 
-/* --- Экран ритуала входа --- */
+/* --- Экран ритуала входа (строго непрозрачный) --- */
 .entry-screen {
   position: fixed;
   inset: 0;
@@ -72,8 +72,8 @@ body.custom-cursor select {
   align-items: center;
   justify-content: center;
   gap: 24px;
-  background: radial-gradient(circle at center, rgba(16, 12, 16, 0.4) 0%, #040406 72%);
-  transition: opacity 0.35s ease, visibility 0.35s ease;
+  background: #040406;
+  transition: opacity 0.25s ease, visibility 0.25s ease;
 }
 
 .entry-screen.hidden {
@@ -124,18 +124,20 @@ body.custom-cursor select {
 /* --- Минималистичная визитка (Акт II) --- */
 .card {
   position: fixed;
-  top: clamp(32px, 8vh, 92px);
+  top: clamp(32px, 8vh, 88px);
   left: clamp(24px, 7vw, 108px);
   z-index: 20;
   width: min(440px, calc(100vw - 48px));
   opacity: 0;
+  visibility: hidden;
   transform: translateY(10px);
   pointer-events: none;
-  transition: opacity 1.4s ease, transform 1.4s ease;
+  transition: opacity 1.3s ease, transform 1.3s ease, visibility 1.3s ease;
 }
 
 .card.visible {
   opacity: 1;
+  visibility: visible;
   transform: translateY(0);
   pointer-events: auto;
 }
@@ -149,7 +151,7 @@ body.custom-cursor select {
   font-weight: 400;
   letter-spacing: 0.12em;
   color: var(--text-main);
-  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.65);
 }
 
 .card-role {
@@ -163,10 +165,10 @@ body.custom-cursor select {
 .card-bio {
   font-size: 12.5px;
   line-height: 1.7;
-  color: rgba(232, 222, 204, 0.72);
+  color: rgba(232, 222, 204, 0.76);
   margin-bottom: 22px;
   max-width: 40ch;
-  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
 }
 
 .card-section {
@@ -265,12 +267,14 @@ body.custom-cursor select {
   align-items: center;
   gap: 10px;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 1s ease;
+  transition: opacity 1s ease, visibility 1s ease;
 }
 
 .corner-controls.visible {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
 }
 
@@ -280,9 +284,9 @@ body.custom-cursor select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(10, 9, 8, 0.28);
-  border: 1px solid rgba(230, 218, 196, 0.12);
-  color: rgba(230, 218, 196, 0.42);
+  background: rgba(10, 9, 8, 0.35);
+  border: 1px solid rgba(230, 218, 196, 0.14);
+  color: rgba(230, 218, 196, 0.48);
   font-family: var(--font-mono);
   font-size: 13px;
   transition: color 0.25s ease, border-color 0.25s ease, background 0.25s ease;
@@ -290,8 +294,8 @@ body.custom-cursor select {
 
 .icon-btn:hover {
   color: var(--accent-warm);
-  border-color: rgba(232, 198, 128, 0.4);
-  background: rgba(16, 14, 11, 0.55);
+  border-color: rgba(232, 198, 128, 0.45);
+  background: rgba(16, 14, 11, 0.65);
 }
 
 .icon-btn.muted {
@@ -307,7 +311,7 @@ body.custom-cursor select {
   bottom: 0;
   z-index: 60;
   width: min(360px, 100vw);
-  background: rgba(9, 8, 10, 0.94);
+  background: rgba(9, 8, 10, 0.95);
   backdrop-filter: blur(10px);
   border-left: 1px solid var(--border-subtle);
   display: flex;

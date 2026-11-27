@@ -3,9 +3,6 @@
   const { clamp, lerp, rgb } = window.App.Utils;
   const POLLEN_GLYPHS = ".:*+/~";
 
-  // =========================================================================
-  // Интерфейс визитки и редактор
-  // =========================================================================
   class CardUI {
     constructor() {
       this.profile = window.App.Config.loadProfile();
@@ -13,11 +10,18 @@
       this.controlsEl = document.getElementById("corner-controls");
       this.drawerEl = document.getElementById("editor-drawer");
       this.revealed = false;
+      this.timers = [];
       this._bindEditor();
       this.renderCard(false);
     }
 
+    _clearTimers() {
+      this.timers.forEach((id) => { clearTimeout(id); clearInterval(id); });
+      this.timers = [];
+    }
+
     renderCard(animatePollen = false) {
+      this._clearTimers();
       const p = this.profile;
       const nameEl = document.getElementById("card-name");
       const roleEl = document.getElementById("card-role");
@@ -29,6 +33,8 @@
       roleEl.textContent = p.role;
       bioEl.textContent = p.bio;
 
+      const animTargets = [nameEl, roleEl, bioEl];
+
       listEl.innerHTML = "";
       p.projects.forEach((proj) => {
         const li = document.createElement("li");
@@ -39,7 +45,18 @@
         a.href = proj.url || "#";
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.innerHTML = `<span class="project-title">${this._esc(proj.title)}</span><span class="project-meta">${this._esc(proj.meta || "")}</span>`;
+
+        const titleSpan = document.createElement("span");
+        titleSpan.className = "project-title";
+        titleSpan.textContent = proj.title;
+
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "project-meta";
+        metaSpan.textContent = proj.meta || "";
+
+        a.appendChild(titleSpan);
+        a.appendChild(metaSpan);
+        animTargets.push(titleSpan);
 
         const desc = document.createElement("div");
         desc.className = "project-desc";
@@ -71,12 +88,21 @@
           setTimeout(() => (btn.textContent = p.email), 1500);
         });
         linksEl.appendChild(btn);
+        animTargets.push(btn);
       }
-      if (p.github) linksEl.appendChild(this._makeLink("github", p.github, "terminal"));
-      if (p.telegram) linksEl.appendChild(this._makeLink("telegram", p.telegram, "tower"));
+      if (p.github) {
+        const l = this._makeLink("github", p.github, "terminal");
+        linksEl.appendChild(l);
+        animTargets.push(l);
+      }
+      if (p.telegram) {
+        const l = this._makeLink("telegram", p.telegram, "tower");
+        linksEl.appendChild(l);
+        animTargets.push(l);
+      }
 
       if (animatePollen) {
-        [nameEl, roleEl, bioEl].forEach((el, idx) => this._scrambleReveal(el, idx * 180));
+        animTargets.forEach((el, idx) => this._scrambleReveal(el, idx * 90));
       }
     }
 
@@ -96,23 +122,25 @@
       const finalTxt = el.textContent;
       if (!finalTxt) return;
       el.textContent = finalTxt.replace(/\S/g, () => POLLEN_GLYPHS[(Math.random() * POLLEN_GLYPHS.length) | 0]);
-      setTimeout(() => {
+      const tId = setTimeout(() => {
         let frame = 0;
-        const id = setInterval(() => {
+        const iId = setInterval(() => {
           frame++;
-          const prog = frame / 26;
+          const prog = frame / 22;
           let out = "";
           for (let i = 0; i < finalTxt.length; i++) {
             const ch = finalTxt[i];
             out += ch === " " ? " " : (i / finalTxt.length < prog ? ch : POLLEN_GLYPHS[(Math.random() * POLLEN_GLYPHS.length) | 0]);
           }
           el.textContent = out;
-          if (frame >= 26) {
+          if (frame >= 22) {
             el.textContent = finalTxt;
-            clearInterval(id);
+            clearInterval(iId);
           }
-        }, 32);
+        }, 28);
+        this.timers.push(iId);
       }, delayMs);
+      this.timers.push(tId);
     }
 
     showAct2UI() {
@@ -125,6 +153,7 @@
     }
 
     hideAct2UI() {
+      this._clearTimers();
       this.revealed = false;
       this.cardEl.classList.remove("visible");
       this.cardEl.setAttribute("aria-hidden", "true");
@@ -183,9 +212,7 @@
           </div>
         `;
         box.querySelectorAll("input, select").forEach((inp) => {
-          inp.addEventListener("input", () => {
-            this.profile.projects[idx][inp.dataset.k] = inp.value;
-          });
+          inp.addEventListener("input", () => { this.profile.projects[idx][inp.dataset.k] = inp.value; });
         });
         box.querySelector("[data-del]").addEventListener("click", () => {
           this.profile.projects.splice(idx, 1);
@@ -366,7 +393,7 @@
       } else {
         const scale = Math.min(state.w, state.h) * 0.34;
         const nx = (x - state.w * 0.5) / scale;
-        const ny = (y - state.h * 0.47) / scale;
+        const ny = (y - state.h * 0.46) / scale;
         if (Math.hypot(nx, ny) < 0.85 && speed > 180) {
           window.App.Act1.addBurn(nx, ny, window.App.Audio);
         }
@@ -389,7 +416,7 @@
 
   function updateAndRenderParticles(dt, palette) {
     if (!particles.length) return;
-    ctx.font = "12px monospace";
+    ctx.font = "11px monospace";
     ctx.textAlign = "center";
 
     for (let i = particles.length - 1; i >= 0; i--) {
@@ -429,38 +456,41 @@
     state.mouse.vy *= 0.86;
     state.shakeAccum = Math.max(0, state.shakeAccum - dt * 1.2);
 
-    const palette = getActivePalette();
-
-    if (state.phase === "act1") {
-      window.App.Act1.update(dt, state, window.App.Audio);
-      if (window.App.Act1.time >= 8.5) triggerDissolve(false);
-    } else if (state.phase === "dissolve") {
-      window.App.Act1.update(dt, state, window.App.Audio);
-      state.act2Mix = clamp(state.act2Mix + dt * 0.24, 0, 1);
-      if (state.act2Mix >= 0.72) UI.showAct2UI();
-      if (state.act2Mix >= 1) state.phase = "act2";
-    } else if (state.phase === "act2") {
-      state.act2Mix = 1;
-    }
-
-    const fieldAudio = window.App.Act2.update(dt, state, window.App.Audio, state.act2Mix) || {
-      rustleLevel: 0, rustlePan: 0, stillness: 0
-    };
-
-    window.App.Audio.update({
-      act2Mix: state.act2Mix,
-      overload: state.phase === "act1" ? window.App.Act1.overload : 0,
-      rustleLevel: fieldAudio.rustleLevel,
-      rustlePan: fieldAudio.rustlePan,
-      stillness: fieldAudio.stillness
-    });
-
     ctx.fillStyle = "#040406";
     ctx.fillRect(0, 0, state.w, state.h);
 
-    window.App.Act2.render(ctx, state, palette, state.act2Mix);
-    window.App.Act1.render(ctx, state, palette, clamp(1 - state.act2Mix * 1.15, 0, 1));
-    updateAndRenderParticles(dt, palette);
+    // Пока пользователь на экране входа — НИЧЕГО лишнего не рисуем!
+    if (state.phase !== "entry") {
+      const palette = getActivePalette();
+
+      if (state.phase === "act1") {
+        window.App.Act1.update(dt, state, window.App.Audio);
+        if (window.App.Act1.time >= 8.5) triggerDissolve(false);
+      } else if (state.phase === "dissolve") {
+        window.App.Act1.update(dt, state, window.App.Audio);
+        state.act2Mix = clamp(state.act2Mix + dt * 0.24, 0, 1);
+        if (state.act2Mix >= 0.72) UI.showAct2UI();
+        if (state.act2Mix >= 1) state.phase = "act2";
+      } else if (state.phase === "act2") {
+        state.act2Mix = 1;
+      }
+
+      const fieldAudio = window.App.Act2.update(dt, state, window.App.Audio, state.act2Mix) || {
+        rustleLevel: 0, rustlePan: 0, stillness: 0
+      };
+
+      window.App.Audio.update({
+        act2Mix: state.act2Mix,
+        overload: state.phase === "act1" ? window.App.Act1.overload : 0,
+        rustleLevel: fieldAudio.rustleLevel,
+        rustlePan: fieldAudio.rustlePan,
+        stillness: fieldAudio.stillness
+      });
+
+      window.App.Act2.render(ctx, state, palette, state.act2Mix);
+      window.App.Act1.render(ctx, state, palette, clamp(1 - state.act2Mix * 1.15, 0, 1));
+      updateAndRenderParticles(dt, palette);
+    }
 
     window.App.Cursor.update(dt, state);
     window.App.Cursor.render(state, window.App.Act1, window.App.Act2);
