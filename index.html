@@ -1,93 +1,134 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>shiokaze — ascii</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>shiokaze</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="scene-canvas"></canvas>
-  <canvas id="cursor-canvas"></canvas>
 
-  <!-- Экран ритуала входа (полностью непрозрачный до клика) -->
-  <div id="entry-screen" class="entry-screen">
-    <div class="entry-sigil" id="entry-sigil">+</div>
-    <button id="entry-btn" class="entry-btn" type="button">[ закрыть глаза ]</button>
-  </div>
+  <!-- ЕДИНЫЙ ПОЛНОЭКРАННЫЙ ХОЛСТ -->
+  <canvas id="scene-canvas" aria-label="Интерактивная ASCII-сцена"></canvas>
 
-  <!-- Минималистичная визитка (Акт II) -->
-  <main id="card" class="card" aria-hidden="true">
-    <header class="card-head">
-      <h1 id="card-name" class="card-name"></h1>
-      <p id="card-role" class="card-role"></p>
-    </header>
+  <!-- РИТУАЛ ВХОДА ([ закрыть глаза ]) -->
+  <section class="entry-veil" id="entry-veil" aria-label="Вход в сцену">
+    <div class="entry-spacer" aria-hidden="true"></div>
+    <button type="button" id="btn-enter" class="entry-btn">[ закрыть глаза ]</button>
+    <div class="entry-sub">лучше в наушниках · enter / space</div>
+  </section>
 
-    <p id="card-bio" class="card-bio"></p>
+  <!-- АКТ II: ВИЗИТКА В НЕБЕ НАД ПОЛЕМ -->
+  <main class="folio-layer" id="folio-layer" aria-label="Визитка">
+    <div class="folio-wrap">
+      <article class="folio-card" id="folio-card">
+        <header class="folio-head">
+          <h1 class="folio-name" id="view-name">shiokaze</h1>
+          <p class="folio-role" id="view-subtitle">dev · tools · dark minimalism</p>
+        </header>
 
-    <section class="card-section">
-      <ul id="card-projects" class="project-list"></ul>
-    </section>
+        <p class="folio-bio" id="view-bio">Делаю минималистичные веб-страницы и небольшие утилиты.
+Люблю тёмную эстетику, тишину и внимание к деталям.</p>
 
-    <footer id="card-links" class="card-links"></footer>
+        <!-- Проект и девайсы -->
+        <section class="folio-projects" id="view-projects" aria-label="Проект и девайсы">
+          <div class="proj-row" data-silhouette="tower">
+            <button type="button" class="proj-trigger" aria-expanded="false">
+              <span class="proj-left">
+                <span class="proj-year">2026</span>
+                <span class="proj-title">Barotrauma-Mod-Manager</span>
+              </span>
+              <span class="proj-tag">python · tool</span>
+            </button>
+            <div class="proj-expand">
+              <div class="proj-expand-inner">
+                <div class="proj-details">
+                  <p class="proj-desc">Менеджер модов для Barotrauma с загрузкой коллекций Steam Workshop, пресетами, сортировкой приоритетов и проверкой XML-конфликтов.</p>
+                  <a class="proj-link" href="https://github.com/ShiokazeE/Barotrauma-Mod-Manager" target="_blank" rel="noopener noreferrer">github ↗</a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="proj-row is-device" data-silhouette="lighthouse" data-device-img="mouse.png" data-device-name="A7 V3 Ultra+" data-device-sub="мышь · 2.4GHz">
+            <button type="button" class="proj-trigger" aria-expanded="false">
+              <span class="proj-left">
+                <span class="proj-year">gear</span>
+                <span class="proj-title">A7 V3 Ultra+</span>
+              </span>
+              <span class="proj-tag">мышь · 2.4GHz</span>
+            </button>
+            <div class="proj-expand mobile-only">
+              <div class="proj-expand-inner">
+                <div class="device-inline-preview">
+                  <img src="mouse.png" alt="A7 V3 Ultra+" loading="lazy">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="proj-row is-device" data-silhouette="pylon" data-device-img="keyboard.png" data-device-name="G75 Pro" data-device-sub="клавиатура · 75%">
+            <button type="button" class="proj-trigger" aria-expanded="false">
+              <span class="proj-left">
+                <span class="proj-year">gear</span>
+                <span class="proj-title">G75 Pro</span>
+              </span>
+              <span class="proj-tag">клавиатура · 75%</span>
+            </button>
+            <div class="proj-expand mobile-only">
+              <div class="proj-expand-inner">
+                <div class="device-inline-preview">
+                  <img src="keyboard.png" alt="G75 Pro" loading="lazy">
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Рабочие соцсети и почта -->
+        <footer class="folio-contacts">
+          <a href="https://github.com/ShiokazeE" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="pylon">
+            <span class="c-label">github</span>
+          </a>
+          <a href="https://t.me/s_k4ze" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="dish">
+            <span class="c-label">telegram</span>
+          </a>
+          <a href="https://steamcommunity.com/id/shiokazeIII/" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="lighthouse">
+            <span class="c-label">steam</span>
+          </a>
+          <a href="https://discord.com/users/912747427465928754" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="tower">
+            <span class="c-label">discord</span>
+          </a>
+          <button type="button" id="btn-copy-email" class="contact-item" data-email="temaneki000@gmail.com" data-silhouette="tree">
+            <span class="c-label">email</span>
+            <span id="view-email">temaneki000@gmail.com</span>
+          </button>
+        </footer>
+      </article>
+
+      <!-- Всплывающая карточка превью девайса (десктоп, при наведении) -->
+      <aside class="device-preview" id="device-preview" aria-hidden="true">
+        <div class="device-preview-stage">
+          <img id="device-preview-img" src="" alt="">
+        </div>
+        <div class="device-preview-meta">
+          <span class="device-preview-name" id="device-preview-name"></span>
+          <span class="device-preview-sub" id="device-preview-sub"></span>
+        </div>
+      </aside>
+    </div>
   </main>
 
-  <!-- Тихие иконки управления в правом нижнем углу -->
-  <nav id="corner-controls" class="corner-controls" aria-label="Управление">
-    <button id="btn-replay" class="icon-btn" type="button" title="Заново (R)">↻</button>
-    <button id="btn-audio" class="icon-btn" type="button" title="Звук (M)">♪</button>
-    <button id="btn-time" class="icon-btn" type="button" title="Время суток (T)">◐</button>
-    <button id="btn-edit" class="icon-btn" type="button" title="Редактировать (E)">✎</button>
+  <!-- ТИХИЕ ИКОНКИ В ПРАВОМ НИЖНЕМ УГЛУ (ТОЛЬКО В АКТЕ II, БЕЗ НАСТРОЕК) -->
+  <nav class="corner-controls" id="corner-controls" aria-label="Управление сценой">
+    <button type="button" id="btn-replay" class="corner-btn" title="Заново (R)">↻</button>
+    <button type="button" id="btn-audio" class="corner-btn" title="Звук (M)" aria-pressed="false">♪</button>
+    <button type="button" id="btn-sky-mode" class="corner-btn" title="Время суток (T)">◐</button>
   </nav>
 
-  <!-- Выдвижная панель редактора визитки -->
-  <aside id="editor-drawer" class="editor-drawer" aria-hidden="true">
-    <div class="editor-header">
-      <span>редактор</span>
-      <button id="editor-close" class="editor-close" type="button">[ × ]</button>
-    </div>
+  <!-- ТИХОЕ УВЕДОМЛЕНИЕ -->
+  <div class="toast-note" id="toast-note" role="status" aria-live="polite"></div>
 
-    <div class="editor-body">
-      <label class="field">
-        <span>ник / имя</span>
-        <input id="ed-name" type="text" />
-      </label>
-      <label class="field">
-        <span>подпись</span>
-        <input id="ed-role" type="text" />
-      </label>
-      <label class="field">
-        <span>о себе</span>
-        <textarea id="ed-bio" rows="3"></textarea>
-      </label>
-      <label class="field">
-        <span>email (копируется по клику)</span>
-        <input id="ed-email" type="text" />
-      </label>
-      <label class="field">
-        <span>github / ссылка</span>
-        <input id="ed-github" type="text" />
-      </label>
-      <label class="field">
-        <span>telegram / контакт</span>
-        <input id="ed-telegram" type="text" />
-      </label>
-
-      <div class="editor-subhead">
-        <span>проекты</span>
-        <button id="ed-add-project" class="small-btn" type="button">[ + добавить ]</button>
-      </div>
-      <div id="ed-projects-list" class="ed-projects-list"></div>
-    </div>
-
-    <div class="editor-footer">
-      <button id="ed-reset" class="small-btn" type="button">[ сброс ]</button>
-      <button id="ed-save" class="small-btn accent" type="button">[ сохранить ]</button>
-    </div>
-  </aside>
-
-  <script defer src="assets.js"></script>
-  <script defer src="scenes.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>
