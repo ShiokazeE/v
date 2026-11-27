@@ -1,45 +1,93 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#050405">
-  <meta name="description" content="Shiokaze — personal digital space.">
-  <title>Shiokaze — personal space</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="script.js" defer></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>shiokaze — ascii</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="page" id="top">
-    <header class="topbar" aria-label="Заголовок страницы">
-      <a class="wordmark" href="#top" aria-label="Shiokaze — наверх">S<span>/</span></a>
-      <span class="top-note">PERSONAL WEBSPACE <i></i> 2026</span>
+  <canvas id="scene-canvas"></canvas>
+  <canvas id="cursor-canvas"></canvas>
+
+  <!-- Экран ритуала входа -->
+  <div id="entry-screen" class="entry-screen">
+    <div class="entry-sigil" id="entry-sigil">+</div>
+    <button id="entry-btn" class="entry-btn" type="button">[ закрыть глаза ]</button>
+  </div>
+
+  <!-- Минималистичная визитка (Акт II) -->
+  <main id="card" class="card" aria-hidden="true">
+    <header class="card-head">
+      <h1 id="card-name" class="card-name"></h1>
+      <p id="card-role" class="card-role"></p>
     </header>
 
-    <section class="hero" aria-labelledby="name">
-      <div class="art-wrap">
-        <canvas id="ascii-bloom" aria-label="Медленно вращающийся ASCII-арт цветка" role="img">
-          ASCII-арт цветка. Для анимации включите JavaScript.
-        </canvas>
-        <span class="art-tag" aria-hidden="true">ASCII STUDY&nbsp; / &nbsp;001</span>
-      </div>
+    <p id="card-bio" class="card-bio"></p>
 
-      <div class="identity">
-        <p class="eyebrow">A SMALL CORNER OF THE INTERNET</p>
-        <h1 id="name">Shiokaze<span>.</span></h1>
-        <p class="description">Somewhere between code and imagination.</p>
-      </div>
+    <section class="card-section">
+      <ul id="card-projects" class="project-list"></ul>
     </section>
 
-    <footer class="bottom-bar">
-      <span class="footer-label">FIND ME ELSEWHERE</span>
-      <nav class="socials" aria-label="Социальные сети">
-        <a href="https://github.com/ShiokazeE" target="_blank" rel="noopener noreferrer">GITHUB <span>↗</span></a>
-        <a href="#" data-placeholder>DISCORD <span>↗</span></a>
-        <a href="#" data-placeholder>MUSIC <span>↗</span></a>
-      </nav>
-      <span class="copyright">© SHIOKAZE 2026</span>
-    </footer>
+    <footer id="card-links" class="card-links"></footer>
   </main>
+
+  <!-- Тихие иконки управления в правом нижнем углу -->
+  <nav id="corner-controls" class="corner-controls" aria-label="Управление">
+    <button id="btn-replay" class="icon-btn" type="button" title="Заново (R)">↻</button>
+    <button id="btn-audio" class="icon-btn" type="button" title="Звук (M)">♪</button>
+    <button id="btn-time" class="icon-btn" type="button" title="Время суток (T)">◐</button>
+    <button id="btn-edit" class="icon-btn" type="button" title="Редактировать (E)">✎</button>
+  </nav>
+
+  <!-- Выдвижная панель редактора визитки -->
+  <aside id="editor-drawer" class="editor-drawer" aria-hidden="true">
+    <div class="editor-header">
+      <span>редактор</span>
+      <button id="editor-close" class="editor-close" type="button">[ × ]</button>
+    </div>
+
+    <div class="editor-body">
+      <label class="field">
+        <span>ник / имя</span>
+        <input id="ed-name" type="text" />
+      </label>
+      <label class="field">
+        <span>подпись</span>
+        <input id="ed-role" type="text" />
+      </label>
+      <label class="field">
+        <span>о себе</span>
+        <textarea id="ed-bio" rows="3"></textarea>
+      </label>
+      <label class="field">
+        <span>email (копируется по клику)</span>
+        <input id="ed-email" type="text" />
+      </label>
+      <label class="field">
+        <span>github / ссылка</span>
+        <input id="ed-github" type="text" />
+      </label>
+      <label class="field">
+        <span>telegram / контакт</span>
+        <input id="ed-telegram" type="text" />
+      </label>
+
+      <div class="editor-subhead">
+        <span>проекты</span>
+        <button id="ed-add-project" class="small-btn" type="button">[ + добавить ]</button>
+      </div>
+      <div id="ed-projects-list" class="ed-projects-list"></div>
+    </div>
+
+    <div class="editor-footer">
+      <button id="ed-reset" class="small-btn" type="button">[ сброс ]</button>
+      <button id="ed-save" class="small-btn accent" type="button">[ сохранить ]</button>
+    </div>
+  </aside>
+
+  <script defer src="assets.js"></script>
+  <script defer src="scenes.js"></script>
+  <script defer src="app.js"></script>
 </body>
 </html>
