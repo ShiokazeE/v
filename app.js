@@ -2,7 +2,7 @@
   'use strict';
 
   /* =====================================================================
-     1. МАТЕМАТИКА И ОБЩИЕ УТИЛИТЫ
+     1. МАТЕМАТИКА, ДЕТЕРМИНИРОВАННЫЙ ШУМ И ОБЩИЕ УТИЛИТЫ
      ===================================================================== */
   const clamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -15,6 +15,26 @@
     return 1 - (1 - c) * (1 - c) * (1 - c);
   };
   const easeInOutSine = t => -(Math.cos(Math.PI * clamp(t, 0, 1)) - 1) * 0.5;
+  const easeInOutCubic = t => {
+    const c = clamp(t, 0, 1);
+    return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) * 0.5;
+  };
+
+  // Детерминированный быстрый хэш [0..1) — без Math.random() в плотных циклах
+  function hash01(n) {
+    let x = (n | 0) ^ 0x27d4eb2d;
+    x = Math.imul(x ^ (x >>> 15), 0x85ebca6b);
+    x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+    return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+  }
+
+  const reducedMotionQuery = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  let prefersReducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  if (reducedMotionQuery && reducedMotionQuery.addEventListener) {
+    reducedMotionQuery.addEventListener('change', e => { prefersReducedMotion = Boolean(e.matches); });
+  }
+
+  const isLowEndDevice = (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
 
   function copyToClipboard(text) {
     let ok = false;
@@ -85,6 +105,18 @@
   }
 
   function updatePollenTextAssembly(progress, frameTick) {
+    if (prefersReducedMotion) {
+      if (!pollenScrambleDone && progress > 0.05) {
+        for (let i = 0; i < folioTextTargets.length; i++) {
+          const t = folioTextTargets[i];
+          if (t.el.dataset.copied === '1') continue;
+          t.el.textContent = t.full;
+        }
+        pollenScrambleDone = true;
+      }
+      return;
+    }
+
     if (progress <= 0.001) {
       if (!pollenScrambleDone) {
         for (let i = 0; i < folioTextTargets.length; i++) {
@@ -220,14 +252,17 @@
   }
 
   /* =====================================================================
-     3. ПРОЦЕДУРНЫЙ WEB AUDIO API (С ПОДДЕРЖКОЙ ПАУЗЫ ТИШИНЫ ПЕРЕД РАСПАДОМ)
+     3. ПРОЦЕДУРНЫЙ WEB AUDIO API (ПРОСТРАНСТВЕННОЕ РАСКРЫТИЕ, ВОЗДУХ
+        ЛЕПЕСТКА, АКУСТИЧЕСКИЙ ВАКУУМ И МЯГКИЙ СВЕЛЛ ПЕРЕХОДА)
      ===================================================================== */
   const audioEngine = (function () {
-    let ctx = null, master = null, act1Bus = null, act2Bus = null, act2MasterLP = null;
+    let ctx = null, master = null, act1Bus = null, act1MasterLP = null, act2Bus = null, act2MasterLP = null;
     let windFilter = null, windGain = null, padGain = null;
     let rustleGain = null, rustleFilter = null, rustlePanner = null;
     let gustGain = null, gustFilter = null, gustPanner = null;
+    let heroAirGain = null, heroAirFilter = null, heroAirPanner = null;
     let glitchNoiseGain = null;
+    let pinkBuf = null, whiteBuf = null;
     let enabled = false;
 
     function createNoiseBuffer(audioCtx, durationSec, pink) {
@@ -268,13 +303,19 @@
       master.gain.value = 0.0;
       master.connect(ctx.destination);
 
-      const pinkBuf = createNoiseBuffer(ctx, 6.0, true);
-      const whiteBuf = createNoiseBuffer(ctx, 4.0, false);
+      pinkBuf = createNoiseBuffer(ctx, 6.0, true);
+      whiteBuf = createNoiseBuffer(ctx, 4.0, false);
 
-      // Акт I
+      // --- АКТ I (с общим Low-Pass фильтром для плавного затухания высоких частот перед распадом) ---
+      act1MasterLP = ctx.createBiquadFilter();
+      act1MasterLP.type = 'lowpass';
+      act1MasterLP.frequency.value = 4200;
+      act1MasterLP.Q.value = 0.65;
+      act1MasterLP.connect(master);
+
       act1Bus = ctx.createGain();
       act1Bus.gain.value = 1.0;
-      act1Bus.connect(master);
+      act1Bus.connect(act1MasterLP);
 
       const droneLP = ctx.createBiquadFilter();
       droneLP.type = 'lowpass';
@@ -295,11 +336,22 @@
       staticSrc.buffer = pinkBuf; staticSrc.loop = true;
       const staticBP = ctx.createBiquadFilter();
       staticBP.type = 'bandpass'; staticBP.frequency.value = 2400; staticBP.Q.value = 1.9;
-      const staticG = ctx.createGain(); staticG.gain.value = 0.032;
+      const staticG = ctx.createGain(); staticG.gain.value = 0.030;
       staticSrc.connect(staticBP); staticBP.connect(staticG); staticG.connect(act1Bus);
       staticSrc.start();
 
-      // Акт II
+      // Почти неслышное движение воздуха при приближении отделяющегося лепестка к камере
+      const heroAirSrc = ctx.createBufferSource();
+      heroAirSrc.buffer = pinkBuf; heroAirSrc.loop = true;
+      heroAirFilter = ctx.createBiquadFilter();
+      heroAirFilter.type = 'bandpass'; heroAirFilter.frequency.value = 620; heroAirFilter.Q.value = 1.1;
+      heroAirGain = ctx.createGain(); heroAirGain.gain.value = 0.0001;
+      heroAirPanner = createPanner(ctx);
+      heroAirSrc.connect(heroAirFilter); heroAirFilter.connect(heroAirGain);
+      heroAirGain.connect(heroAirPanner); heroAirPanner.connect(act1Bus);
+      heroAirSrc.start();
+
+      // --- АКТ II ---
       act2MasterLP = ctx.createBiquadFilter();
       act2MasterLP.type = 'lowpass'; act2MasterLP.frequency.value = 2800; act2MasterLP.Q.value = 0.7;
       act2MasterLP.connect(master);
@@ -389,6 +441,70 @@
       } catch (_) {}
     }
 
+    // Тихий пространственный вдох при раскрытии слоёв лепестков
+    function triggerPetalUnfurl(layerIdx) {
+      if (!ctx || !enabled || !pinkBuf) return;
+      try {
+        const now = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        src.buffer = pinkBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(480 + layerIdx * 190, now);
+        bp.frequency.exponentialRampToValueAtTime(840 + layerIdx * 220, now + 0.85);
+        bp.Q.value = 1.6;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.042, now + 0.28);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+        const pan = createPanner(ctx);
+        if (pan.pan) pan.pan.setValueAtTime((layerIdx % 2 === 0 ? -0.35 : 0.35), now);
+        src.connect(bp); bp.connect(g); g.connect(pan); pan.connect(act1Bus);
+        src.start(now); src.stop(now + 1.15);
+      } catch (_) {}
+    }
+
+    // Небольшой мягкий низкочастотный импульс в момент отделения лепестка
+    function triggerPetalDetach() {
+      if (!ctx || !enabled) return;
+      try {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(78, now);
+        osc.frequency.exponentialRampToValueAtTime(34, now + 0.36);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.14, now + 0.045);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+        osc.connect(g); g.connect(act1Bus);
+        osc.start(now); osc.stop(now + 0.46);
+      } catch (_) {}
+    }
+
+    // Мягкий низкий пространственный звук в момент начала перехода/распада
+    function triggerTransitionSwell() {
+      if (!ctx || !enabled) return;
+      try {
+        const now = ctx.currentTime;
+        const freqs = [73.42, 110.0, 146.83]; // тёплый глубокий D2-A2-D3
+        freqs.forEach((f, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          const lp = ctx.createBiquadFilter();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, now);
+          osc.frequency.linearRampToValueAtTime(f * 1.008, now + 3.2);
+          lp.type = 'lowpass';
+          lp.frequency.value = 340;
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(idx === 0 ? 0.13 : 0.055, now + 0.95);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 3.6);
+          osc.connect(lp); lp.connect(g); g.connect(master);
+          osc.start(now); osc.stop(now + 3.7);
+        });
+      } catch (_) {}
+    }
+
     function triggerWindGust(holdAmt) {
       if (!ctx || !enabled || !gustGain || !gustPanner || !gustFilter) return;
       try {
@@ -424,18 +540,41 @@
       } catch (_) {}
     }
 
+    function pauseForHidden(hidden) {
+      if (!ctx || !enabled || !master) return;
+      const now = ctx.currentTime;
+      master.gain.setTargetAtTime(hidden ? 0.0 : 0.64, now, 0.08);
+    }
+
     return {
       enableOnRitual() { return setEnabled(true); },
       toggle() { return setEnabled(!enabled); },
-      update(morph, windStrength, gTime, holdAmt, rustleLevel, rustlePan, hushAmt) {
+      pauseForHidden,
+      update(morph, windStrength, gTime, holdAmt, rustleLevel, rustlePan, hushAmt, preHushRollOff, heroAirProx, heroAirPan) {
         if (!ctx || !enabled) return;
         const now = ctx.currentTime;
-        const fearAmt = (1.0 - smoothstep(0.05, 0.72, morph)) * (1.0 - hushAmt * 0.88);
+        // Ощущение короткого акустического вакуума во время замирания
+        const vacuumGain = 1.0 - hushAmt * 0.96;
+        const fearAmt = (1.0 - smoothstep(0.05, 0.72, morph)) * vacuumGain;
         const calmAmt = smoothstep(0.18, 0.92, morph);
         const breath = 1.0 - 0.25 * Math.exp(-Math.pow((morph - 0.45) / 0.12, 2));
 
-        act1Bus.gain.setTargetAtTime(fearAmt * breath, now, 0.07);
+        act1Bus.gain.setTargetAtTime(fearAmt * breath, now, 0.055);
         act2Bus.gain.setTargetAtTime(calmAmt * breath, now, 0.14);
+
+        // Плавное исчезновение высокочастотных компонентов перед распадом
+        if (act1MasterLP) {
+          const lpCut = lerp(4200, 170, clamp(preHushRollOff + hushAmt * 0.65, 0, 1));
+          act1MasterLP.frequency.setTargetAtTime(lpCut, now, 0.08);
+        }
+
+        // Воздух от приближающегося лепестка
+        if (heroAirGain && heroAirFilter && heroAirPanner) {
+          const airLevel = clamp(heroAirProx, 0, 1) * 0.095 * (1 - hushAmt);
+          heroAirGain.gain.setTargetAtTime(Math.max(0.0001, airLevel), now, 0.06);
+          heroAirFilter.frequency.setTargetAtTime(360 + heroAirProx * 520, now, 0.08);
+          if (heroAirPanner.pan) heroAirPanner.pan.setTargetAtTime(clamp(heroAirPan, -0.85, 0.85), now, 0.06);
+        }
 
         if (act2MasterLP) act2MasterLP.frequency.setTargetAtTime(lerp(3400, 380, holdAmt), now, 0.14);
         if (windFilter && windGain) {
@@ -452,6 +591,9 @@
         }
       },
       triggerHeartbeat: playHeartbeat,
+      triggerPetalUnfurl,
+      triggerPetalDetach,
+      triggerTransitionSwell,
       triggerWindGust,
       triggerGlitchBurst
     };
@@ -473,6 +615,7 @@
     const LUT_N = 64;
     const LUT_PETAL = new Uint8Array(LUT_N * 3);
     const LUT_RIM   = new Uint8Array(LUT_N * 3);
+    const LUT_PEARL = new Uint8Array(LUT_N * 3); // тонкие жемчужно-серебристые отражения
     const LUT_CORE  = new Uint8Array(LUT_N * 3);
     const LUT_CALYX = new Uint8Array(LUT_N * 3);
 
@@ -483,18 +626,23 @@
         let pr, pg, pb;
         if (t < 0.42) {
           const k = t / 0.42;
-          pr = lerp(38, 96, k); pg = lerp(7, 22, k); pb = lerp(12, 32, k);
+          pr = lerp(34, 94, k); pg = lerp(6, 20, k); pb = lerp(11, 31, k);
         } else if (t < 0.76) {
           const k = (t - 0.42) / 0.34;
-          pr = lerp(96, 166, k); pg = lerp(22, 102, k); pb = lerp(32, 108, k);
+          pr = lerp(94, 166, k); pg = lerp(20, 100, k); pb = lerp(31, 108, k);
         } else {
           const k = (t - 0.76) / 0.24;
-          pr = lerp(166, 224, k); pg = lerp(102, 217, k); pb = lerp(108, 210, k);
+          pr = lerp(166, 224, k); pg = lerp(100, 216, k); pb = lerp(108, 212, k);
         }
         LUT_PETAL[o] = pr | 0; LUT_PETAL[o + 1] = pg | 0; LUT_PETAL[o + 2] = pb | 0;
-        LUT_RIM[o] = clamp(lerp(pr, 228, 0.56), 0, 255) | 0;
-        LUT_RIM[o + 1] = clamp(lerp(pg, 221, 0.58), 0, 255) | 0;
-        LUT_RIM[o + 2] = clamp(lerp(pb, 214, 0.56), 0, 255) | 0;
+
+        LUT_RIM[o] = clamp(lerp(pr, 232, 0.60), 0, 255) | 0;
+        LUT_RIM[o + 1] = clamp(lerp(pg, 226, 0.62), 0, 255) | 0;
+        LUT_RIM[o + 2] = clamp(lerp(pb, 224, 0.64), 0, 255) | 0;
+
+        LUT_PEARL[o] = clamp(lerp(pr, 240, 0.74), 0, 255) | 0;
+        LUT_PEARL[o + 1] = clamp(lerp(pg, 236, 0.76), 0, 255) | 0;
+        LUT_PEARL[o + 2] = clamp(lerp(pb, 238, 0.78), 0, 255) | 0;
 
         let cr, cg, cb;
         if (t < 0.62) {
@@ -502,19 +650,22 @@
           cr = lerp(62, 198, k); cg = lerp(40, 148, k); cb = lerp(12, 64, k);
         } else {
           const k = (t - 0.62) / 0.38;
-          cr = lerp(198, 236, k); cg = lerp(148, 206, k); cb = lerp(64, 134, k);
+          cr = lerp(198, 240, k); cg = lerp(148, 210, k); cb = lerp(64, 138, k);
         }
         LUT_CORE[o] = cr | 0; LUT_CORE[o + 1] = cg | 0; LUT_CORE[o + 2] = cb | 0;
-        LUT_CALYX[o] = lerp(26, 86, t) | 0;
-        LUT_CALYX[o + 1] = lerp(24, 78, t) | 0;
-        LUT_CALYX[o + 2] = lerp(26, 72, t) | 0;
+        LUT_CALYX[o] = lerp(24, 84, t) | 0;
+        LUT_CALYX[o + 1] = lerp(22, 76, t) | 0;
+        LUT_CALYX[o + 2] = lerp(24, 70, t) | 0;
       }
     })();
 
+    // Основной, заполняющий и тонкий контровой свет
     const L1L = Math.hypot(0.50, 0.62, 0.88);
     const L1X = 0.50 / L1L, L1Y = 0.62 / L1L, L1Z = 0.88 / L1L;
     const L2L = Math.hypot(-0.56, -0.44, 0.34);
     const L2X = -0.56 / L2L, L2Y = -0.44 / L2L, L2Z = 0.34 / L2L;
+    const L3L = Math.hypot(-0.22, 0.74, -0.64);
+    const L3X = -0.22 / L3L, L3Y = 0.74 / L3L, L3Z = -0.64 / L3L; // контровой свет
 
     // 4 концентрических слоя объёмных параметрических 3D-лепестков (26 лепестков)
     const PETAL_LAYERS = [
@@ -528,29 +679,48 @@
       {
         count: 7, azOffset: 0.14 + Math.PI / 7, nu: 30, nv: 20,
         width: 0.47, cupDepth: 0.22, ruffle: 0.032,
-        bStart: 0.14, bEnd: 0.86, aoBias: 0.96,
+        bStart: 0.14, bEnd: 0.86, aoBias: 0.95,
         bud:  [[0.04, -0.35], [0.46, -0.20], [0.43,  0.26], [0.05,  0.48]],
         open: [[0.09, -0.30], [0.56, -0.24], [1.06,  0.14], [1.15,  0.42]]
       },
       {
         count: 6, azOffset: 0.42, nu: 26, nv: 18,
         width: 0.40, cupDepth: 0.20, ruffle: 0.025,
-        bStart: 0.26, bEnd: 0.94, aoBias: 0.92,
+        bStart: 0.26, bEnd: 0.94, aoBias: 0.90,
         bud:  [[0.04, -0.30], [0.37, -0.14], [0.35,  0.26], [0.04,  0.43]],
         open: [[0.08, -0.25], [0.44, -0.12], [0.80,  0.26], [0.84,  0.56]]
       },
       {
         count: 6, azOffset: 0.42 + Math.PI / 6, nu: 22, nv: 16,
         width: 0.31, cupDepth: 0.17, ruffle: 0.018,
-        bStart: 0.38, bEnd: 1.00, aoBias: 0.88,
+        bStart: 0.38, bEnd: 1.00, aoBias: 0.85,
         bud:  [[0.03, -0.24], [0.28, -0.08], [0.27,  0.24], [0.03,  0.37]],
         open: [[0.07, -0.20], [0.33, -0.04], [0.56,  0.32], [0.48,  0.62]]
       }
     ];
 
-    // Живая 3D-сердцевина Фибоначчи (предвычислены фазы для дыхания семян)
+    // Предвычисленные независимые параметры физики каждого лепестка (без механической синхронности)
+    const PETAL_PHYS = PETAL_LAYERS.map((layer, li) => {
+      const arr = [];
+      for (let pi = 0; pi < layer.count; pi++) {
+        const h1 = hash01(li * 101 + pi * 17 + 3);
+        const h2 = hash01(li * 101 + pi * 31 + 19);
+        const h3 = hash01(li * 101 + pi * 53 + 41);
+        arr.push({
+          phase: h1 * Math.PI * 2,
+          freq: 0.78 + h2 * 0.62,
+          releaseShift: (h3 - 0.5) * 0.13, // индивидуальная задержка освобождения от напряжения
+          tensionPower: 1.25 + h1 * 0.45,  // плавное накопление и отпускание напряжения
+          flutterAmp: 0.018 + h2 * 0.020,
+          deformAmp: 0.014 + h3 * 0.014
+        });
+      }
+      return arr;
+    });
+
+    // Живая 3D-сердцевина Фибоначчи (предвычислены фазы и спиральные индексы парастихий)
     const CORE_COUNT = 820;
-    const corePts = new Float32Array(CORE_COUNT * 7);
+    const corePts = new Float32Array(CORE_COUNT * 8);
     (function buildCore() {
       const golden = Math.PI * (3 - Math.sqrt(5));
       for (let i = 0; i < CORE_COUNT; i++) {
@@ -564,12 +734,29 @@
         const ny = uy - 0.16 * Math.sin(y * 8.0);
         const nz = uz + 0.16 * Math.sin(th * 6.0) * rad;
         const nl = Math.hypot(nx, ny, nz) || 1;
-        const o = i * 7;
+        // Геометрия золотого угла Фибоначчи (парастихии 13 и 21)
+        const isSpiralRidge = (i % 13 === 0 || i % 21 === 0) ? 1.0 : 0.0;
+        const o = i * 8;
         corePts[o] = ux * r; corePts[o + 1] = uy * r; corePts[o + 2] = uz * r + 0.04;
         corePts[o + 3] = nx / nl; corePts[o + 4] = ny / nl; corePts[o + 5] = nz / nl;
-        corePts[o + 6] = th; // фаза семени
+        corePts[o + 6] = th;
+        corePts[o + 7] = isSpiralRidge;
       }
     })();
+
+    // Пылинки, притягивающиеся к сердцевине и медленно вращающиеся вокруг неё в 3D
+    const CORE_ORBIT_N = 14;
+    const coreOrbiters = [];
+    for (let i = 0; i < CORE_ORBIT_N; i++) {
+      coreOrbiters.push({
+        baseR: 0.34 + hash01(i * 19 + 7) * 0.26,
+        incl: (hash01(i * 23 + 11) - 0.5) * 1.4,
+        az0: hash01(i * 29 + 5) * Math.PI * 2,
+        speed: (0.42 + hash01(i * 37 + 13) * 0.48) * (i % 2 === 0 ? 1 : -1),
+        zOff: (hash01(i * 41 + 3) - 0.5) * 0.22,
+        ch: i % 3 === 0 ? '*' : (i % 2 === 0 ? '·' : '.')
+      });
+    }
 
     const CALYX_COUNT = 240;
     const calyxPts = new Float32Array(CALYX_COUNT * 6);
@@ -591,28 +778,38 @@
     const sY = new Float32Array(MAX_NU * MAX_NV);
     const sZ = new Float32Array(MAX_NU * MAX_NV);
 
+    // Предвыделенные буферы для отделяющегося 3D-лепестка перед камерой (20 × 14)
+    const HP_NU = 20, HP_NV = 14;
+    const hpX = new Float32Array(HP_NU * HP_NV);
+    const hpY = new Float32Array(HP_NU * HP_NV);
+    const hpZ = new Float32Array(HP_NU * HP_NV);
+    const HERO_LAYER_IDX = 0;
+    const HERO_PETAL_IDX = 2;
+    const T_HERO_DETACH = 4.35;
+    const T_HERO_END    = 6.45;
+    let heroDetachedFired = false;
+    let heroPollenSpawned = 0;
+
     let W = 1280, H = 760, dpr = 1;
     let fCols = 96, fRows = 58, fCellW = 7, fCellH = 11, fFontSize = 11;
     let fOffsetX = 0, fOffsetY = 0, fHalfW = 320, fHalfH = 300, fFocal = 440;
     let zBuf = new Float32Array(1), lumBuf = new Float32Array(1), matBuf = new Uint8Array(1);
 
-    const camDist = 3.18;
+    // Динамическая кинематографическая камера (приближение + угол раскрытия + остановка перед распадом)
+    let camDist = 3.65;
     let m00, m01, m02, m10, m11, m12, m20, m21, m22;
+    // Запаздывающий призрачный силуэт
+    let ghostLagAngle = 0.0;
+    let ghostLagScale = 1.32;
 
-    /* --- Новая кинематографичная хронология первых 7.5 секунд ---
-       0.0 – 0.7с: Появление (точка + первая волна)
-       0.7 – 2.0с: Зарождение (призрачный контур, сердцевина, корни)
-       2.0 – 4.8с: Раскрытие (лепестки, 3-плановая пыльца, волны, ботаническая разметка)
-       4.8 – 6.7с: Тишина перед распадом (полное раскрытие, медленная тень, пульс)
-       6.7 – 7.5с: Замирание (6.80–7.28с) и разлом на 7.45с -> переход в поле
-    -------------------------------------------------------------- */
-    const T_APPEAR_END = 0.70;
-    const T_SEED_END   = 2.00;
-    const T_BLOOM_END  = 4.85;
-    const T_HUSH_START = 6.78;
-    const T_HUSH_END   = 7.30;
-    const T_DISSOLVE   = 7.48;
-    const T_MORPH_START = 8.05;
+    /* --- Драматургия первых 7.5 секунд --- */
+    const T_APPEAR_END  = 0.70;
+    const T_SEED_END    = 2.00;
+    const T_BLOOM_END   = 4.85;
+    const T_HUSH_START  = 6.72;
+    const T_HUSH_END    = 7.34;
+    const T_DISSOLVE    = 7.46;
+    const T_MORPH_START = 8.10;
     const T_MORPH_END   = 13.0;
 
     let entered = false;
@@ -620,10 +817,12 @@
     let morph = 0.0;
     let flowerReleased = false;
     let birthWaveFired = false;
+    let transitionSwellFired = false;
+    let bloomLayerSoundIdx = 0;
     let isResetting = false;
     let resetFade = 0.0;
 
-    // Указатель (используется ТОЛЬКО в Акте II для поля, штиля и светлячков)
+    // Указатель (только для Акта II)
     let ptrX = -9999, ptrY = -9999, lastPtrX = -9999, lastPtrY = -9999;
     let ptrVelX = 0, ptrVelY = 0, ptrSpeedSmooth = 0;
     let normMouseX = 0, normMouseY = 0, smoothMouseX = 0, smoothMouseY = 0;
@@ -634,7 +833,7 @@
     let shakeEnergy = 0, lastDirSign = 0, fieldGlitch = 0, fieldTearStrips = [];
     let nextStalkGlitchTime = 42.0, glitchStalkIdx = -1, glitchStalkEndTime = -1;
 
-    // Реальное время суток
+    // Время суток
     const SKY_MODES = ['auto', 'night', 'dusk', 'day'];
     let skyModeSetting = 'auto';
 
@@ -689,24 +888,27 @@
     }
 
     /* ===================================================================
-       НОВЫЕ ЭЛЕМЕНТЫ АКТА I (ПРЕДВЫЧИСЛЕННЫЕ, СДЕРЖАННЫЕ, 60 FPS)
+       ЭЛЕМЕНТЫ ПРОСТРАНСТВА АКТА I
        =================================================================== */
 
-    // 1. Волны сердцебиения (неполные ASCII-дуги на каждом ударе)
+    // 1. Волны сердцебиения (неполные ASCII-дуги)
     const pulseWaves = [];
+    let waveCounter = 0;
     function spawnPulseWave(isSecond) {
+      if (pulseWaves.length > 10) return;
+      waveCounter++;
       const arcCount = isSecond ? 3 : 4;
       const arcs = [];
-      const baseOff = Math.random() * Math.PI * 2;
+      const baseOff = hash01(waveCounter * 37) * Math.PI * 2;
       for (let i = 0; i < arcCount; i++) {
-        const start = baseOff + (i / arcCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
-        const span = 0.42 + Math.random() * 0.55;
+        const start = baseOff + (i / arcCount) * Math.PI * 2 + (hash01(waveCounter * 53 + i * 11) - 0.5) * 0.45;
+        const span = 0.42 + hash01(waveCounter * 71 + i * 13) * 0.52;
         arcs.push({ start, span });
       }
       pulseWaves.push({
         age: 0,
         life: isSecond ? 1.55 : 1.95,
-        maxR: Math.min(W, H) * (isSecond ? 0.40 : 0.50),
+        maxR: Math.min(W, H) * (isSecond ? 0.40 : 0.52),
         isSecond,
         arcs
       });
@@ -720,7 +922,7 @@
       ctx.textBaseline = 'middle';
 
       const cx = W * 0.5, cy = H * 0.5;
-      const moveDt = dt * (1 - hushAmt * 0.85);
+      const moveDt = dt * (1 - hushAmt);
       let write = 0;
 
       for (let i = 0; i < pulseWaves.length; i++) {
@@ -731,7 +933,7 @@
 
         const r = lerp(22, pw.maxR, easeOutCubic(prog));
         const fade = Math.sin(Math.min(1, prog * 3.2) * Math.PI * 0.5) * Math.pow(1 - prog, 1.45);
-        const alpha = fade * (pw.isSecond ? 0.16 : 0.24) * fearAlpha * (1 - hushAmt * 0.5);
+        const alpha = fade * (pw.isSecond ? 0.16 : 0.24) * fearAlpha * (1 - hushAmt * 0.55);
 
         if (alpha > 0.008) {
           const ch = prog < 0.35 ? ':' : (prog < 0.7 ? '.' : '·');
@@ -744,10 +946,7 @@
             const steps = Math.max(5, Math.floor((r * arc.span) / 14));
             for (let s = 0; s <= steps; s++) {
               const ang = arc.start + (s / steps) * arc.span;
-              // Лёгкая эллиптическая перспектива
-              const px = cx + Math.cos(ang) * r;
-              const py = cy + Math.sin(ang) * r * 0.86;
-              ctx.fillText(ch, px, py);
+              ctx.fillText(ch, cx + Math.cos(ang) * r, cy + Math.sin(ang) * r * 0.86);
             }
           }
         }
@@ -757,55 +956,53 @@
       ctx.restore();
     }
 
-    // 2. Пыльца в трёх планах (дальний, средний от сердцевины, передний мимо камеры)
+    // 2. Пыльца в трёх планах (при переходе подчиняется направлению ветра Акта II!)
     const spaceDust = { far: [], mid: [], near: [] };
     function initSpaceDust() {
       const mobile = W < 680;
-      spaceDust.far = [];
-      spaceDust.mid = [];
-      spaceDust.near = [];
+      spaceDust.far = []; spaceDust.mid = []; spaceDust.near = [];
 
-      const farN = mobile ? 20 : 38;
+      const farN = mobile ? 18 : 36;
       for (let i = 0; i < farN; i++) {
         spaceDust.far.push({
-          x: Math.random() * W, y: Math.random() * H,
-          vx: (Math.random() - 0.5) * 4, vy: -2 - Math.random() * 4,
-          phase: Math.random() * 6.28, alpha: 0.08 + Math.random() * 0.12,
-          ch: Math.random() > 0.5 ? '·' : '.'
+          x: hash01(i * 17 + 1) * W, y: hash01(i * 23 + 2) * H,
+          vx: (hash01(i * 29 + 3) - 0.5) * 4, vy: -2 - hash01(i * 31 + 4) * 4,
+          phase: hash01(i * 37 + 5) * 6.28, alpha: 0.08 + hash01(i * 41 + 6) * 0.12,
+          ch: i % 2 === 0 ? '·' : '.'
         });
       }
 
       const midN = mobile ? 14 : 26;
       for (let i = 0; i < midN; i++) {
         spaceDust.mid.push({
-          x: W * 0.5 + (Math.random() - 0.5) * (W * 0.34),
-          y: H * 0.5 + (Math.random() - 0.5) * (H * 0.34),
-          vy: -10 - Math.random() * 16,
-          vx: (Math.random() - 0.5) * 8,
-          phase: Math.random() * 6.28,
-          alpha: 0.16 + Math.random() * 0.24,
-          ch: Math.random() > 0.65 ? '*' : (Math.random() > 0.4 ? '.' : '·')
+          x: W * 0.5 + (hash01(i * 43 + 7) - 0.5) * (W * 0.34),
+          y: H * 0.5 + (hash01(i * 47 + 8) - 0.5) * (H * 0.34),
+          vy: -10 - hash01(i * 53 + 9) * 16, vx: (hash01(i * 59 + 10) - 0.5) * 8,
+          phase: hash01(i * 61 + 11) * 6.28, alpha: 0.16 + hash01(i * 67 + 12) * 0.24,
+          ch: i % 3 === 0 ? '*' : (i % 2 === 0 ? '.' : '·')
         });
       }
 
-      const nearN = mobile ? 3 : 6;
+      const nearN = mobile ? 4 : 7;
       const nearChars = ['·', '+', '*', '.'];
       for (let i = 0; i < nearN; i++) {
         spaceDust.near.push({
-          x: Math.random() * W, y: Math.random() * H,
-          vx: 14 + Math.random() * 18, vy: -8 - Math.random() * 12,
-          phase: Math.random() * 6.28,
-          alpha: 0.10 + Math.random() * 0.10,
+          x: hash01(i * 71 + 13) * W, y: hash01(i * 73 + 14) * H,
+          vx: 18 + hash01(i * 79 + 15) * 22, vy: -9 - hash01(i * 83 + 16) * 14,
+          phase: hash01(i * 89 + 17) * 6.28, alpha: 0.11 + hash01(i * 97 + 18) * 0.10,
           ch: nearChars[i % nearChars.length]
         });
       }
     }
 
-    function renderSpaceDust(dt, gTime, fearAlpha, hushAmt, layerName) {
-      if (fearAlpha <= 0.01) return;
-      const vis = smoothstep(1.2, 3.0, timeline) * fearAlpha;
+    function renderSpaceDust(dt, gTime, fearAlpha, curMorph, hushAmt, layerName) {
+      const fadeIn = smoothstep(1.1, 2.8, timeline);
+      const vis = fadeIn * (1.0 - smoothstep(0.35, 0.85, curMorph));
       if (vis <= 0.01) return;
-      const moveDt = dt * (1 - hushAmt * 0.9);
+
+      // При замирании частицы полностью останавливаются; при переходе подчиняются ветру вправо
+      const moveDt = dt * (1 - hushAmt);
+      const windAlign = smoothstep(0.05, 0.65, curMorph);
       const list = spaceDust[layerName];
       if (!list || list.length === 0) return;
 
@@ -817,68 +1014,75 @@
         ctx.font = `400 10px "JetBrains Mono", Consolas, monospace`;
         for (let i = 0; i < list.length; i++) {
           const d = list[i];
-          d.x += d.vx * moveDt; d.y += d.vy * moveDt;
-          if (d.y < -10) { d.y = H + 10; d.x = Math.random() * W; }
+          d.x += (d.vx + windAlign * 18) * moveDt;
+          d.y += d.vy * (1 - windAlign * 0.5) * moveDt;
+          if (d.y < -10) { d.y = H + 10; d.x = hash01(i + frameCount) * W; }
           if (d.x < -10) d.x = W + 10; if (d.x > W + 10) d.x = -10;
           const tw = 0.55 + 0.45 * Math.sin(gTime * 1.3 + d.phase);
-          ctx.fillStyle = `rgba(176, 168, 174, ${(d.alpha * tw * vis).toFixed(3)})`;
+          const rr = Math.round(lerp(176, 232, windAlign));
+          const gg = Math.round(lerp(168, 206, windAlign));
+          const bb = Math.round(lerp(174, 148, windAlign));
+          ctx.fillStyle = `rgba(${rr},${gg},${bb},${(d.alpha * tw * vis).toFixed(3)})`;
           ctx.fillText(d.ch, d.x, d.y);
         }
       } else if (layerName === 'mid') {
         ctx.font = `400 11px "JetBrains Mono", Consolas, monospace`;
         for (let i = 0; i < list.length; i++) {
           const d = list[i];
-          d.x += (d.vx + Math.sin(gTime * 1.1 + d.phase) * 7) * moveDt;
-          d.y += d.vy * moveDt;
-          if (d.y < H * 0.12) {
-            d.x = W * 0.5 + (Math.random() - 0.5) * Math.min(W, H) * 0.16;
-            d.y = H * 0.5 + (Math.random() - 0.5) * Math.min(W, H) * 0.10;
+          d.x += (d.vx + Math.sin(gTime * 1.1 + d.phase) * 7 + windAlign * 42) * moveDt;
+          d.y += d.vy * (1 - windAlign * 0.45) * moveDt;
+          if (d.y < H * 0.10 && windAlign < 0.2) {
+            d.x = W * 0.5 + (hash01(i * 13 + frameCount) - 0.5) * Math.min(W, H) * 0.16;
+            d.y = H * 0.5 + (hash01(i * 19 + frameCount) - 0.5) * Math.min(W, H) * 0.10;
           }
-          const distFade = smoothstep(H * 0.12, H * 0.34, d.y);
+          const distFade = smoothstep(H * 0.10, H * 0.34, d.y);
           const a = d.alpha * distFade * vis * (0.75 + 0.25 * beatPulse);
-          ctx.fillStyle = `rgba(226, 198, 144, ${a.toFixed(3)})`;
+          ctx.fillStyle = `rgba(228, 200, 144, ${a.toFixed(3)})`;
           ctx.fillText(d.ch, d.x, d.y);
         }
       } else {
-        ctx.font = `400 15px "JetBrains Mono", Consolas, monospace`;
+        ctx.font = `400 16px "JetBrains Mono", Consolas, monospace`;
         for (let i = 0; i < list.length; i++) {
           const d = list[i];
-          d.x += d.vx * moveDt; d.y += d.vy * moveDt;
-          if (d.x > W + 24) { d.x = -24; d.y = Math.random() * H; }
-          if (d.y < -24) { d.y = H + 24; d.x = Math.random() * W; }
-          ctx.fillStyle = `rgba(218, 206, 194, ${(d.alpha * vis).toFixed(3)})`;
+          d.x += (d.vx + windAlign * 75) * moveDt;
+          d.y += d.vy * moveDt;
+          if (d.x > W + 24) { d.x = -24; d.y = hash01(i * 29 + frameCount) * H; }
+          if (d.y < -24) { d.y = H + 24; d.x = hash01(i * 31 + frameCount) * W; }
+          ctx.fillStyle = `rgba(222, 210, 198, ${(d.alpha * vis).toFixed(3)})`;
           ctx.fillText(d.ch, d.x, d.y);
         }
       }
       ctx.restore();
     }
 
-    // 3. Тонкие волокнистые корни под цветком (~ / . :), превращающиеся в первые стебли поля
+    // 3. Волокнистые корни под цветком (~ / \ . :), замирающие перед распадом и превращающиеся в стебли
     const rootStrands = [];
     function initRoots() {
       rootStrands.length = 0;
       const count = W < 680 ? 5 : 7;
       for (let i = 0; i < count; i++) {
-        const frac = (i / (count - 1)) * 2 - 1; // -1 .. 1
+        const frac = (i / (count - 1)) * 2 - 1;
         rootStrands.push({
           spread: frac * (0.14 + Math.abs(frac) * 0.14),
-          curveAmp: (Math.random() - 0.5) * 24 + frac * 18,
-          freq: 2.2 + Math.random() * 1.4,
-          phase: Math.random() * Math.PI * 2,
+          curveAmp: (hash01(i * 19 + 5) - 0.5) * 24 + frac * 18,
+          freq: 2.2 + hash01(i * 23 + 7) * 1.4,
+          phase: hash01(i * 29 + 11) * Math.PI * 2,
           lenFrac: 0.36 + (1 - Math.abs(frac) * 0.4) * 0.20,
           targetWheatX: W * (0.5 + frac * 0.34)
         });
       }
     }
 
-    function renderRoots(gTime, curMorph, hushAmt) {
+    let rootPhaseTime = 0;
+    function renderRoots(dt, curMorph, hushAmt) {
       const growT = smoothstep(0.72, 2.85, timeline);
       if (growT <= 0.01) return;
-
-      // При переходе в поле корни выпрямляются и вливаются в первые стебли, затем уступают основному полю
       const morphT = smoothstep(0.02, 0.72, curMorph);
       const fadeOut = 1.0 - smoothstep(0.55, 0.92, curMorph);
       if (fadeOut <= 0.01) return;
+
+      // При замирании корни полностью останавливаются
+      rootPhaseTime += dt * (1 - hushAmt);
 
       ctx.save();
       ctx.font = `400 ${W < 680 ? 10 : 11}px "JetBrains Mono", Consolas, monospace`;
@@ -888,22 +1092,18 @@
       const stemTopX = W * 0.5;
       const stemTopY = H * 0.5 + fHalfH * 0.32;
       const steps = 18;
-      const swayMul = 1 - hushAmt * 0.9;
 
       for (let r = 0; r < rootStrands.length; r++) {
         const st = rootStrands[r];
         const maxS = Math.floor(steps * growT);
         for (let s = 0; s <= maxS; s++) {
           const u = s / steps;
-          // Позиция корня в Акте I (вытягивается вниз из основания цветка)
           const rootX = stemTopX + st.spread * W * Math.pow(u, 1.35)
-                      + Math.sin(u * Math.PI * st.freq + gTime * 0.8 * swayMul + st.phase) * st.curveAmp * u;
+                      + Math.sin(u * Math.PI * st.freq + rootPhaseTime * 0.8 + st.phase) * st.curveAmp * u;
           const rootY = stemTopY + u * H * st.lenFrac;
 
-          // Целевая позиция стебля пшеницы при переходе
-          const stalkBaseY = H * 0.96;
-          const stalkH = H * 0.24;
-          const wheatX = st.targetWheatX + Math.sin(gTime * 1.1 + st.phase) * 14 * (1 - u);
+          const stalkBaseY = H * 0.96, stalkH = H * 0.24;
+          const wheatX = st.targetWheatX + Math.sin(rootPhaseTime * 1.1 + st.phase) * 14 * (1 - u);
           const wheatY = stalkBaseY - (1 - u) * stalkH;
 
           const px = lerp(rootX, wheatX, morphT);
@@ -916,11 +1116,9 @@
           const alpha = (0.14 + 0.26 * (1 - u * 0.55) + pulseLit * 0.14) * fadeOut;
 
           let ch;
-          if (morphT > 0.45) {
-            ch = u < 0.22 ? ':' : '|';
-          } else {
-            ch = u > 0.82 ? '.' : (s % 4 === 0 ? '~' : (st.spread > 0.04 ? '\\' : (st.spread < -0.04 ? '/' : ':')));
-          }
+          if (morphT > 0.45) ch = u < 0.22 ? ':' : '|';
+          else ch = u > 0.82 ? '.' : (s % 4 === 0 ? '~' : (st.spread > 0.04 ? '\\' : (st.spread < -0.04 ? '/' : ':')));
+
           ctx.fillStyle = `rgba(${rr},${gg},${bb},${alpha.toFixed(3)})`;
           ctx.fillText(ch, px, py);
         }
@@ -928,11 +1126,11 @@
       ctx.restore();
     }
 
-    // 4. Сдержанная ботаническая разметка (FIG. 01 — BLOOM / SPECIMEN / 001 + тонкая выноска к лепестку)
+    // 4. Сдержанная ботаническая разметка
     function renderBotanicalMarkup(fearAlpha) {
       if (fearAlpha <= 0.02 || W < 540) return;
       const fadeIn = smoothstep(2.1, 3.3, timeline);
-      const fadeOut = 1.0 - smoothstep(6.25, 6.85, timeline);
+      const fadeOut = 1.0 - smoothstep(6.20, 6.72, timeline);
       const alpha = fadeIn * fadeOut * fearAlpha;
       if (alpha <= 0.01) return;
 
@@ -943,21 +1141,17 @@
       ctx.font = `400 10px "JetBrains Mono", Consolas, monospace`;
       ctx.textBaseline = 'middle';
 
-      // Верхний левый угол — тонкая подпись
       ctx.textAlign = 'left';
       ctx.fillStyle = `rgba(210, 202, 196, ${(0.34 * alpha).toFixed(3)})`;
       ctx.fillText('FIG. 01 — BLOOM', padX, padY);
 
-      // Нижний правый угол — индекс образца
       ctx.textAlign = 'right';
       ctx.fillStyle = `rgba(182, 174, 172, ${(0.28 * alpha).toFixed(3)})`;
       ctx.fillText('SPECIMEN / 001', W - padX, H - padY);
 
-      // Тонкая выносная линия от верхней подписи к краю лепестка
       const anchorX = W * 0.5 - Math.min(fHalfW, fHalfH) * 0.56;
       const anchorY = H * 0.5 - Math.min(fHalfW, fHalfH) * 0.34;
-      const elbowX = padX + 122;
-      const elbowY = padY;
+      const elbowX = padX + 122, elbowY = padY;
 
       ctx.strokeStyle = `rgba(210, 202, 196, ${(0.14 * alpha).toFixed(3)})`;
       ctx.lineWidth = 0.75;
@@ -967,30 +1161,28 @@
       ctx.lineTo(anchorX, anchorY);
       ctx.stroke();
 
-      // Крошечная отметка на краю лепестка
       ctx.textAlign = 'center';
       ctx.fillStyle = `rgba(226, 214, 202, ${(0.42 * alpha).toFixed(3)})`;
       ctx.fillText('+', anchorX, anchorY);
-
       ctx.restore();
     }
 
-    // 5. Один крошечный светлячок у цветка, улетающий в пшеничное поле
+    // 5. Одинокий крошечный светлячок у цветка, улетающий в поле
     const soloFirefly = { x: 0, y: 0, active: false, handedOff: false };
     function updateSoloFirefly(dt, gTime, curMorph, hushAmt) {
       const vis = smoothstep(2.2, 3.4, timeline);
       if (vis <= 0.01) return;
 
-      const moveDt = dt * (1 - hushAmt * 0.85);
+      const moveDt = dt * (1 - hushAmt);
       if (curMorph < 0.05) {
         const ang = gTime * 0.95;
-        const rx = Math.min(W, H) * 0.24;
-        const ry = rx * 0.62;
-        soloFirefly.x = W * 0.5 + Math.cos(ang) * rx + Math.sin(gTime * 2.3) * 14;
-        soloFirefly.y = H * 0.5 + Math.sin(ang) * ry - 18 + Math.cos(gTime * 1.9) * 10;
+        const rx = Math.min(W, H) * 0.24, ry = rx * 0.62;
+        if (hushAmt < 0.9) {
+          soloFirefly.x = W * 0.5 + Math.cos(ang) * rx + Math.sin(gTime * 2.3) * 14;
+          soloFirefly.y = H * 0.5 + Math.sin(ang) * ry - 18 + Math.cos(gTime * 1.9) * 10;
+        }
         soloFirefly.active = true;
       } else if (!soloFirefly.handedOff) {
-        // Плавно улетает вниз-вправо в сторону поля и передаётся в стаю светлячков Акта II
         soloFirefly.x += 75 * moveDt;
         soloFirefly.y += 58 * moveDt;
         if (curMorph > 0.65 && fireflies.length > 0) {
@@ -1014,9 +1206,17 @@
       }
     }
 
-    // Свободные полноэкранные частицы (часть выживших золотых частиц становится светлячками в поле!)
+    /* ===================================================================
+       СВОБОДНЫЕ ЧАСТИЦЫ РАСПАДА (С ЗАКРУЧИВАНИЕМ, РАЗНОЙ ГЛУБИНОЙ И
+       ПЕРЕДНЕПЛАНОВЫМИ ЧАСТИЦАМИ, ПРОХОДЯЩИМИ МИМО КАМЕРЫ)
+       =================================================================== */
     const particles = [];
     let firefliesSeededFromPollen = false;
+
+    function getMaxParticles() {
+      if (W < 680 || isLowEndDevice) return 760;
+      return 1850;
+    }
 
     function releaseFlowerParticles() {
       if (flowerReleased) return;
@@ -1025,12 +1225,19 @@
       for (let i = 0; i < total; i++) if (zBuf[i] > -1e8) count++;
       if (count < 8) return;
 
+      const cap = getMaxParticles();
+      const stride = count > cap ? Math.ceil(count / cap) : 1;
+      let seen = 0;
+
       for (let row = 0; row < fRows; row++) {
         const py = fOffsetY + (row + 0.5) * fCellH;
         const rOff = row * fCols;
         for (let col = 0; col < fCols; col++) {
           const idx = rOff + col;
           if (zBuf[idx] <= -1e8) continue;
+          seen++;
+          if (stride > 1 && (seen % stride !== 0) && matBuf[idx] !== 2) continue;
+          if (particles.length >= cap) break;
 
           const lum = lumBuf[idx], mat = matBuf[idx];
           const isCore = mat === 2;
@@ -1041,30 +1248,64 @@
           const radial = clamp(Math.hypot(dx, dy), 0, 1.4);
 
           const lutIdx = Math.min(LUT_N - 1, Math.max(0, (lum * (LUT_N - 1)) | 0)) * 3;
-          const lut = mat === 2 ? LUT_CORE : (mat === 1 ? LUT_RIM : (mat === 3 ? LUT_CALYX : LUT_PETAL));
+          const lut = mat === 2 ? LUT_CORE : (mat === 4 ? LUT_PEARL : (mat === 1 ? LUT_RIM : (mat === 3 ? LUT_CALYX : LUT_PETAL)));
 
+          const h1 = hash01(idx * 17 + 3);
+          const h2 = hash01(idx * 31 + 11);
+          const h3 = hash01(idx * 47 + 23);
+
+          // Золотая сердцевина держится самостоятельным объектом на ~0.95–1.35с дольше лепестков
           const delay = isCore
-            ? 0.85 + Math.random() * 0.42
-            : clamp(((1.05 - radial * 0.52) + (0.65 - dx) * 0.34) * 0.42 + Math.random() * 0.24, 0, 0.78);
+            ? 0.96 + h1 * 0.42
+            : clamp(((1.08 - radial * 0.55) + (0.62 - dx) * 0.30) * 0.40 + h1 * 0.24, 0, 0.80);
 
-          const scaleSpd = Math.max(0.76, W / 1140);
-          const vx = (isCore ? (138 + Math.random() * 145) : (182 + Math.random() * 238)) * scaleSpd;
-          const vy = (-28 + (Math.random() - 0.5) * 116) * scaleSpd;
+          // Разная глубина частиц; ~3.5% частиц проходят непосредственно перед камерой
+          const isNearCam = !isCore && h3 > 0.965;
+          const zDepth = isNearCam ? (1.55 + h2 * 0.45) : (0.65 + h2 * 0.72);
+
+          const scaleSpd = Math.max(0.76, W / 1140) * zDepth;
+          const vx = (isCore ? (125 + h2 * 130) : (165 + h2 * 225)) * scaleSpd;
+          const vy = (-24 + (h3 - 0.5) * 112) * scaleSpd;
           const cIdx = Math.min(RAMP_LEN - 1, Math.max(1, (lum * (RAMP_LEN - 1) + 0.5) | 0));
 
           particles.push({
             x: px, y: py, vx, vy,
             r: lut[lutIdx], g: lut[lutIdx + 1], b: lut[lutIdx + 2],
-            lum, isCore, ch: RAMP[cIdx],
+            lum, isCore, isNearCam, zDepth,
+            ch: RAMP[cIdx],
             age: 0, delay,
-            life: 4.6 + Math.random() * 2.4,
-            seed: Math.random() * Math.PI * 2,
-            freq: 1.15 + Math.random() * 1.35,
-            curlAmp: 34 + Math.random() * 58
+            life: 4.8 + h1 * 2.5,
+            seed: h2 * Math.PI * 2,
+            freq: 1.1 + h3 * 1.3,
+            curlAmp: 30 + h1 * 54,
+            swirlDir: (idx % 2 === 0 ? 1 : -1) * (0.45 + h3 * 0.75)
           });
         }
       }
       flowerReleased = true;
+    }
+
+    function spawnHeroPetalPollen(x, y, vxBase, vyBase, count) {
+      const cap = getMaxParticles() + 120;
+      const glyphs = ['*', ':', '.', '·', '+'];
+      for (let i = 0; i < count; i++) {
+        if (particles.length >= cap) break;
+        const h1 = hash01(i * 37 + heroPollenSpawned * 19 + 5);
+        const h2 = hash01(i * 53 + heroPollenSpawned * 29 + 11);
+        heroPollenSpawned++;
+        particles.push({
+          x: x + (h1 - 0.5) * 34,
+          y: y + (h2 - 0.5) * 28,
+          vx: vxBase * (0.55 + h1 * 0.65) + (h2 - 0.5) * 45,
+          vy: vyBase * (0.55 + h2 * 0.55) - 18 - h1 * 32,
+          r: 234, g: 204, b: 148,
+          lum: 0.78, isCore: false, isNearCam: h1 > 0.55, zDepth: 1.45,
+          ch: glyphs[i % glyphs.length],
+          age: 0, delay: 0,
+          life: 2.2 + h2 * 1.4,
+          seed: h1 * 6.28, freq: 1.4, curlAmp: 24, swirlDir: 0.3
+        });
+      }
     }
 
     function updateAndDrawParticles(dt, gTime, curMorph) {
@@ -1072,11 +1313,11 @@
       const warmT = smoothstep(0.08, 0.78, curMorph);
       const windEase = lerp(1.0, 0.34, warmT);
 
-      // Визуальная связь миров: выжившие золотые частицы задают начальные позиции светлячков поля
       if (!firefliesSeededFromPollen && curMorph > 0.62 && fireflies.length > 1) {
         firefliesSeededFromPollen = true;
         let fi = 1;
-        for (let i = 0; i < particles.length && fi < fireflies.length; i += Math.max(1, (particles.length / 22) | 0)) {
+        const step = Math.max(1, (particles.length / 22) | 0);
+        for (let i = 0; i < particles.length && fi < fireflies.length; i += step) {
           const pt = particles[i];
           if (pt.x > 40 && pt.x < W - 40 && pt.y > 40 && pt.y < H - 40) {
             fireflies[fi].x = pt.x;
@@ -1086,8 +1327,13 @@
         }
       }
 
+      const cx = W * 0.5, cy = H * 0.5;
+      const normalFont = `500 ${fFontSize}px "JetBrains Mono", "IBM Plex Mono", Consolas, monospace`;
+      const nearFont   = `500 ${Math.round(fFontSize * 1.48)}px "JetBrains Mono", "IBM Plex Mono", Consolas, monospace`;
+      let curFontNear = false;
+
       ctx.save();
-      ctx.font = `500 ${fFontSize}px "JetBrains Mono", "IBM Plex Mono", Consolas, monospace`;
+      ctx.font = normalFont;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
@@ -1097,18 +1343,33 @@
         pt.age += dt;
         const active = pt.age - pt.delay;
 
+        if (pt.isNearCam !== curFontNear) {
+          curFontNear = pt.isNearCam;
+          ctx.font = curFontNear ? nearFont : normalFont;
+        }
+
         if (active > 0) {
           const prog = active / pt.life;
           if (prog >= 1.0) continue;
 
-          const accel = lerp(0.56 + 0.92 * Math.min(1, active * 0.72), 0.44, warmT);
-          const swirlX = Math.sin(active * pt.freq + pt.seed) * pt.curlAmp * 0.42;
-          const swirlY = Math.cos(active * (pt.freq * 0.82) + pt.seed * 1.2) * pt.curlAmp
-                       + Math.sin(pt.x * 0.0038 - gTime * 1.05) * 24;
+          // В первые ~1.1с частицы мягко закручиваются вокруг центральной оси, сохраняя узнаваемый силуэт
+          const swirlEnv = Math.exp(-active * 1.45) * (1 - warmT);
+          let swirlTx = 0, swirlTy = 0;
+          if (swirlEnv > 0.02) {
+            const rx = pt.x - cx, ry = pt.y - cy;
+            const rLen = Math.hypot(rx, ry) + 18;
+            swirlTx = (-ry / rLen) * 85 * pt.swirlDir * swirlEnv;
+            swirlTy = (rx / rLen) * 68 * pt.swirlDir * swirlEnv;
+          }
 
-          pt.x += (pt.vx * accel * windEase + swirlX * 0.38) * dt;
-          pt.y += (pt.vy * windEase + swirlY) * dt;
-          if (pt.x > W + 70 || pt.x < -70 || pt.y < -70 || pt.y > H + 70) continue;
+          const accel = lerp(0.52 + 0.94 * Math.min(1, active * 0.72), 0.44, warmT);
+          const waveX = Math.sin(active * pt.freq + pt.seed) * pt.curlAmp * 0.40;
+          const waveY = Math.cos(active * (pt.freq * 0.82) + pt.seed * 1.2) * pt.curlAmp
+                      + Math.sin(pt.x * 0.0038 - gTime * 1.05) * 24;
+
+          pt.x += (pt.vx * accel * windEase + swirlTx + waveX * 0.38) * dt;
+          pt.y += (pt.vy * windEase + swirlTy + waveY) * dt;
+          if (pt.x > W + 85 || pt.x < -85 || pt.y < -85 || pt.y > H + 85) continue;
 
           const fade = prog < 0.56 ? 1.0 : Math.pow(1 - (prog - 0.56) / 0.44, 1.5);
           let ch = pt.ch;
@@ -1117,18 +1378,24 @@
           else if (prog > 0.36) ch = '*';
           else if (prog > 0.16 && (ch === '@' || ch === '%')) ch = '#';
 
-          const goldMix = clamp(warmT * 1.18 + (pt.isCore ? 0.25 : 0) + prog * 0.25 * warmT, 0, 1);
+          const goldMix = clamp(warmT * 1.18 + (pt.isCore ? 0.30 : 0) + prog * 0.32, 0, 1);
           const rr = Math.round(lerp(pt.r, 240, goldMix));
           const gg = Math.round(lerp(pt.g, 212, goldMix));
           const bb = Math.round(lerp(pt.b, 144, goldMix));
-          const alpha = clamp(fade * (0.48 + 0.52 * pt.lum), 0, 1);
+          const depthAlpha = pt.isNearCam ? 0.85 : clamp(0.45 + 0.55 * pt.lum, 0, 1);
+          const alpha = clamp(fade * depthAlpha, 0, 1);
 
           if (alpha > 0.02) {
             ctx.fillStyle = `rgba(${rr},${gg},${bb},${alpha.toFixed(3)})`;
             ctx.fillText(ch, pt.x, pt.y);
           }
         } else {
-          const jitter = pt.isCore ? Math.sin(gTime * 17 + pt.seed) * 0.85 : 0;
+          // Золотая сердцевина медленно приподнимается как самостоятельный объект перед распадом
+          if (pt.isCore && pt.age > 0.15) {
+            pt.y -= 9.5 * dt;
+            pt.x += Math.sin(gTime * 2.2 + pt.seed) * 4.0 * dt;
+          }
+          const jitter = pt.isCore ? Math.sin(gTime * 14 + pt.seed) * 0.7 : 0;
           const goldMix = clamp(warmT * 1.05, 0, 1);
           const rr = Math.round(lerp(pt.r, 240, goldMix));
           const gg = Math.round(lerp(pt.g, 212, goldMix));
@@ -1142,28 +1409,29 @@
       ctx.restore();
     }
 
-    // Акт I: пульс, полосы разрыва, периферийная статика
+    // Акт I: пульс, редкие полосы разрыва, периферийная статика
     let beatClock = 0, beatLub = false, beatDub = false, beatPulse = 0;
-    let nextTearTime = 2.4, tearEndTime = -1, tearStrips = [];
+    let nextTearTime = 2.6, tearEndTime = -1, tearStrips = [];
     const FRAG_CHARS = ['░', '▒', '·', ':', ';', '/', '\\', '-', '_'];
     const edgeFrags = [];
 
     function initEdgeFragments() {
       edgeFrags.length = 0;
-      const cnt = W < 680 ? 16 : 30;
+      const cnt = W < 680 ? 16 : 28;
       for (let i = 0; i < cnt; i++) {
         const side = i % 4;
+        const h1 = hash01(i * 19 + 3), h2 = hash01(i * 29 + 7);
         let bx, by;
-        if (side === 0) { bx = W * (0.03 + Math.random() * 0.13); by = H * (0.16 + Math.random() * 0.68); }
-        else if (side === 1) { bx = W * (0.84 + Math.random() * 0.13); by = H * (0.16 + Math.random() * 0.68); }
-        else if (side === 2) { bx = W * (0.18 + Math.random() * 0.64); by = H * (0.10 + Math.random() * 0.10); }
-        else { bx = W * (0.18 + Math.random() * 0.64); by = H * (0.82 + Math.random() * 0.10); }
+        if (side === 0) { bx = W * (0.03 + h1 * 0.13); by = H * (0.16 + h2 * 0.68); }
+        else if (side === 1) { bx = W * (0.84 + h1 * 0.13); by = H * (0.16 + h2 * 0.68); }
+        else if (side === 2) { bx = W * (0.18 + h1 * 0.64); by = H * (0.10 + h2 * 0.10); }
+        else { bx = W * (0.18 + h1 * 0.64); by = H * (0.82 + h2 * 0.10); }
         edgeFrags.push({
           bx, by, x: bx, y: by,
-          str: FRAG_CHARS[(Math.random() * 4) | 0] + (Math.random() > 0.5 ? FRAG_CHARS[(Math.random() * FRAG_CHARS.length) | 0] : ''),
-          phase: Math.random() * Math.PI * 2,
-          alpha: 0.06 + Math.random() * 0.11,
-          beatOnly: i % 3 === 0 // часть символов проявляется исключительно на ударах сердца
+          str: FRAG_CHARS[(h1 * 4) | 0] + (h2 > 0.5 ? FRAG_CHARS[(h2 * FRAG_CHARS.length) | 0] : ''),
+          phase: h1 * Math.PI * 2,
+          alpha: 0.055 + h2 * 0.10,
+          beatOnly: i % 3 === 0
         });
       }
     }
@@ -1181,29 +1449,46 @@
         const flicker = f.beatOnly
           ? beatPulse * 1.35
           : (0.60 + 0.40 * Math.sin(gTime * 3.1 + f.phase) + beatPulse * 0.35);
-        const a = clamp(f.alpha * flicker * fearAlpha * activeMul, 0, 0.34);
+        const a = clamp(f.alpha * flicker * fearAlpha * activeMul, 0, 0.32);
         if (a < 0.01) continue;
-        const glyph = (beatPulse > 0.65 && Math.random() < 0.16)
-          ? FRAG_CHARS[(Math.random() * FRAG_CHARS.length) | 0] : f.str;
+        const glyph = (beatPulse > 0.68 && hash01(i * 17 + frameCount) < 0.16)
+          ? FRAG_CHARS[(hash01(i * 31 + frameCount) * FRAG_CHARS.length) | 0] : f.str;
         ctx.fillStyle = `rgba(128,118,122,${a.toFixed(3)})`;
         ctx.fillText(glyph, f.x, f.y);
       }
       ctx.restore();
     }
 
-    function renderDarkVignette(fearAlpha) {
+    function renderDarkVignette(fearAlpha, hushAmt) {
       if (fearAlpha <= 0.01) return;
-      const innerR = Math.min(W, H) * lerp(0.32, 0.24, beatPulse * fearAlpha);
+      const pulseMul = beatPulse * fearAlpha * (1 - hushAmt);
+      const innerR = Math.min(W, H) * lerp(0.33, 0.24, pulseMul);
       const outerR = Math.hypot(W, H) * 0.57;
       const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, innerR, W * 0.5, H * 0.5, outerR);
       grad.addColorStop(0, 'rgba(4, 4, 6, 0)');
-      grad.addColorStop(0.60, `rgba(22, 5, 9, ${(0.20 * fearAlpha + 0.14 * beatPulse * fearAlpha).toFixed(3)})`);
+      grad.addColorStop(0.60, `rgba(22, 5, 9, ${(0.18 * fearAlpha + 0.14 * pulseMul).toFixed(3)})`);
       grad.addColorStop(1, `rgba(0, 0, 0, ${(0.90 * fearAlpha).toFixed(3)})`);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
     }
 
-    // Акт II: живое пшеничное поле
+    // Едва заметное рассеивание тёплого света в пространстве за цветком
+    function renderSubtleSpaceScatter(fearAlpha, hushAmt) {
+      if (fearAlpha <= 0.01) return;
+      const vis = smoothstep(0.6, 2.6, timeline) * fearAlpha;
+      if (vis <= 0.01) return;
+      const r = Math.min(W, H) * (0.42 + beatPulse * 0.03 * (1 - hushAmt));
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.48, 8, W * 0.5, H * 0.48, r);
+      g.addColorStop(0, `rgba(148, 84, 78, ${(0.075 * vis + 0.03 * beatPulse * (1 - hushAmt) * vis).toFixed(3)})`);
+      g.addColorStop(0.45, `rgba(74, 34, 44, ${(0.045 * vis).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(4, 4, 6, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(W * 0.5 - r, H * 0.48 - r, r * 2, r * 2);
+    }
+
+    /* ===================================================================
+       АКТ II: ЖИВОЕ ПШЕНИЧНОЕ ПОЛЕ (СОХРАНЕНО БЕЗ СЛОМА)
+       =================================================================== */
     let wFontSize = 12, wCellW = 7.5, wCellH = 12.5, horizonY = 440;
     let stars = [], milkyWay = [], moonCells = [], clouds = [], birds = [], heatMirage = [];
     let hillCols = [], mistWisps = [], farCarpet = [], wheatStalks = [], wheatByLayer = [[], [], [], [], [], []];
@@ -1502,7 +1787,6 @@
       const parallaxX = -smoothMouseX * (W < 680 ? 8 : 22);
       const riseShift = (1 - easeOutCubic(calmAlpha)) * 74;
 
-      // 1. Горизонт
       const glowY = horizonY + H * 0.04;
       const hGlow = ctx.createRadialGradient(W * 0.56, glowY, 14, W * 0.56, glowY, Math.max(W * 0.74, H * 0.54));
       const holdDim = 1 - holdAmount * 0.32;
@@ -1516,7 +1800,6 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      // Дизеринг у горизонта
       const dithStepX = W < 680 ? 18 : 15, dithStepY = 14, dithTop = horizonY - H * 0.14;
       const dr = curSky.dither[0] | 0, dg = curSky.dither[1] | 0, db = curSky.dither[2] | 0;
       for (let y = dithTop; y < horizonY + 8; y += dithStepY) {
@@ -1607,7 +1890,6 @@
       }
       renderHorizonSilhouette(realDt, gTime, parallaxX, calmAlpha);
 
-      // При удержании ЛКМ туман постепенно замирает (смена атмосферы при штиле)
       if (curSky.mistVis > 0.02) {
         const mistMove = fieldDt * (1 - holdAmount * 0.95);
         for (let i = 0; i < mistWisps.length; i++) {
@@ -1642,10 +1924,9 @@
         ctx.fillText(wave > 0.35 ? "'" : (wave < -0.35 ? '`' : (fc.rowFrac > 0.5 ? ',' : '.')), fc.x + fcShiftX + wave * 2.5, fc.y + riseShift * 0.45);
       }
 
-      // Отражение цветка в пшеничном поле в первые 2–3с после перехода
-      const echoEnv = smoothstep(8.6, 9.8, timeline) * (1.0 - smoothstep(11.4, 13.4, timeline));
+      // Отражение цветка в пшеничном поле в первые ~3с после перехода
+      const echoEnv = smoothstep(8.5, 9.7, timeline) * (1.0 - smoothstep(11.3, 13.5, timeline));
 
-      // Пружинная физика колосьев
       const handActive = calmAlpha > 0.35 && ptrY > horizonY - 25 && !holdingField;
       const handRad = W < 680 ? 90 : 145;
       const physDt = Math.min(fieldDt, 0.035);
@@ -1673,7 +1954,7 @@
               const moveSpd = Math.hypot(ptrVelX, ptrVelY);
               const dir = Math.abs(ptrVelX) > 1.2 ? Math.sign(ptrVelX) : (dx >= 0 ? 1 : -1);
               st.vel += dir * inf * (1.8 + Math.min(moveSpd * 0.085, 3.2)) * physDt * 18;
-              if (st.layer >= 3 && moveSpd > 3.0 && st.pollenCooldown <= 0 && Math.random() < 0.28) {
+              if (st.layer >= 3 && moveSpd > 3.0 && st.pollenCooldown <= 0 && hash01(i + frameCount) < 0.28) {
                 spawnBrushedPollen(sxBase, tipY, dir, st.layer === 5 ? 3 : 2);
                 st.pollenCooldown = 0.65;
               }
@@ -1704,17 +1985,16 @@
         const wind = (w1 + w2 + w3 + liveWindVal * 0.25) * calmFactor + gust * 1.85;
         const crest = clamp(smoothstep(0.30, 1.45, wind) + gust * 0.55, 0, 1);
 
-        // Краткое «эхо» раскрытых лепестков цветка в наклоне центральных колосьев
         let petalEchoBend = 0;
         if (echoEnv > 0.01) {
           const dxNorm = (sxBase - W * 0.5) / (W * 0.24);
           if (Math.abs(dxNorm) < 1.35) {
             const bell = Math.exp(-dxNorm * dxNorm * 1.4);
-            petalEchoBend = Math.sign(dxNorm) * bell * 0.62 * echoEnv * (0.65 + 0.35 * Math.cos(dxNorm * Math.PI * 2.2));
+            petalEchoBend = Math.sign(dxNorm) * bell * 0.68 * echoEnv * (0.65 + 0.35 * Math.cos(dxNorm * Math.PI * 2.4));
           }
         }
 
-        if (gust > 0.72 && st.layer >= 4 && st.pollenCooldown <= 0 && Math.random() < 0.03) {
+        if (gust > 0.72 && st.layer >= 4 && st.pollenCooldown <= 0 && hash01(i * 13 + frameCount) < 0.03) {
           spawnBrushedPollen(sxBase, baseY - st.heightPx * 0.88, 1, 1);
           st.pollenCooldown = 1.6;
         }
@@ -1761,7 +2041,7 @@
 
         const leafSeg1 = Math.max(1, Math.floor(earStart * st.leafHeight));
         const leafSeg2 = Math.max(2, Math.floor(earStart * (st.leafHeight + 0.28)));
-        const jitterX = isGlitchedStalk ? (Math.random() - 0.5) * 6 : 0;
+        const jitterX = isGlitchedStalk ? (hash01(i + frameCount) - 0.5) * 6 : 0;
 
         for (let s = 0; s <= segs; s++) {
           const frac = s / segs, curve = frac * frac;
@@ -1838,7 +2118,6 @@
         ctx.fillText(m.ch, m.x + edgeShiftX + sway, m.y + riseShift * 0.9);
       }
 
-      // Золотая пыльца (в штиле при удержании ЛКМ ближайшая пыльца мягко кружится вокруг указателя)
       for (let i = 0; i < ambientPollen.length; i++) {
         const gp = ambientPollen[i];
         if (holdAmount > 0.12 && ptrX > -5000) {
@@ -1853,7 +2132,7 @@
         gp.x += (gp.vx + liveWindVal * 6 + sampleGustAtX(gp.x, gTime) * 34 + Math.sin(fieldTime * 0.65 + gp.seed) * 4) * fieldDt;
         gp.y += (gp.vy + Math.cos(fieldTime * 0.72 + gp.seed) * 3.2) * fieldDt;
         if (gp.x > W + 18) gp.x = -18;
-        if (gp.y < -18) { gp.y = H * 0.92; gp.x = Math.random() * W; }
+        if (gp.y < -18) { gp.y = H * 0.92; gp.x = hash01(i + frameCount) * W; }
         const a = gp.bright * (0.45 + 0.55 * Math.sin(gTime * 1.15 + gp.seed)) * calmAlpha * 0.66;
         ctx.fillStyle = `rgba(239, 224, 185, ${a.toFixed(3)})`;
         ctx.fillText(gp.ch, gp.x, gp.y);
@@ -1873,7 +2152,6 @@
       }
       brushedPollen.length = bpWrite;
 
-      // Светлячки
       const effFireflyVis = clamp(curSky.fireflyVis + holdAmount * 0.55, 0, 1);
       if (effFireflyVis > 0.02) {
         for (let i = 0; i < fireflies.length; i++) {
@@ -1909,13 +2187,11 @@
         }
       }
 
-      // Смена атмосферы при штиле: мягкое затемнение неба по краям + тёплый ореол вокруг курсора
       if (holdAmount > 0.02) {
         const calmVign = ctx.createRadialGradient(
           ptrX > -5000 ? ptrX : W * 0.5,
           ptrY > -5000 ? ptrY : H * 0.6,
-          60,
-          W * 0.5, H * 0.5, Math.hypot(W, H) * 0.62
+          60, W * 0.5, H * 0.5, Math.hypot(W, H) * 0.62
         );
         calmVign.addColorStop(0, 'rgba(4, 4, 6, 0)');
         calmVign.addColorStop(1, `rgba(4, 4, 6, ${(0.34 * holdAmount * calmAlpha).toFixed(3)})`);
@@ -1942,7 +2218,10 @@
       ctx.restore();
     }
 
-    // 3D Z-буферный цветок + Призрачный силуэт-двойник (без лишней 3D-математики)
+    /* ===================================================================
+       3D Z-БУФЕРНЫЙ ЦВЕТОК + НЕЗАВИСИМАЯ ФИЗИКА ЛЕПЕСТКОВ + КАМЕРА +
+       ОТДЕЛЯЮЩИЙСЯ 3D-ЛЕПЕСТОК ПЕРЕД КАМЕРОЙ
+       =================================================================== */
     function updateCamera(rx, ry, rz) {
       const cx = Math.cos(rx), sx = Math.sin(rx);
       const cy = Math.cos(ry), sy = Math.sin(ry);
@@ -1979,35 +2258,54 @@
 
       const diff1 = Math.max(0, (cnx * L1X + cny * L1Y + cnz * L1Z + 0.14) / 1.14);
       const diff2 = Math.max(0, cnx * L2X + cny * L2Y + cnz * L2Z) * 0.22;
+      // Тонкий контровой свет
+      const backRim = Math.max(0, cnx * L3X + cny * L3Y + cnz * L3Z) * Math.pow(Math.max(0, 1 - ndotv), 1.6) * 0.30;
+
       const hx = L1X + vx, hy = L1Y + vy, hz = L1Z + vz;
       const hl = Math.hypot(hx, hy, hz) || 1;
-      const spec = Math.pow(Math.max(0, (cnx * hx + cny * hy + cnz * hz) / hl), 12) * 0.34;
+      const ndoth = Math.max(0, (cnx * hx + cny * hy + cnz * hz) / hl);
+      const spec = Math.pow(ndoth, 13) * 0.36;
       const rim = Math.pow(Math.max(0, 1 - ndotv), 2.1) * 0.56;
       const depthFog = 0.36 + 0.64 * clamp((cz + 1.4) / 2.7, 0, 1);
 
-      let lum = (0.08 + diff1 * 0.72 + diff2 + spec + rim + glowBoost) * ao * depthFog * backMul;
+      let lum = (0.08 + diff1 * 0.70 + diff2 + spec + rim + backRim + glowBoost) * ao * depthFog * backMul;
       lum = clamp(Math.pow(clamp(lum, 0, 1), 0.92), 0.05, 1.0);
 
       zBuf[idx] = cz;
       lumBuf[idx] = lum;
-      matBuf[idx] = matType === 0 ? (rim > 0.21 ? 1 : 0) : matType;
+      // mat 4 = тонкое жемчужно-серебристое отражение на лепестке
+      if (matType === 0) {
+        matBuf[idx] = (spec > 0.17 || backRim > 0.16) ? 4 : (rim > 0.21 ? 1 : 0);
+      } else {
+        matBuf[idx] = matType;
+      }
     }
 
-    function renderPetal(layer, pIdx, lBloom, scale, sway, glowBoost, mobile) {
+    function renderPetal(layer, li, pIdx, lBloomBase, scale, petalClock, glowBoost, mobile, angleReveal) {
       const nu = mobile ? Math.max(16, (layer.nu * 0.78) | 0) : layer.nu;
       const nv = mobile ? Math.max(12, (layer.nv * 0.78) | 0) : layer.nv;
+
+      const phys = PETAL_PHYS[li][pIdx];
+      // Независимое освобождение от напряжения (органическая кривая без синхронности)
+      const shifted = clamp((lBloomBase + phys.releaseShift) / (1 + Math.abs(phys.releaseShift)), 0, 1);
+      const released = Math.pow(shifted, phys.tensionPower);
+      const lBloom = clamp(lerp(released, smoothstep(0, 1, shifted), 0.45), 0, 1);
+
+      // Независимые микро-колебания каждого лепестка
+      const microOsc = Math.sin(petalClock * phys.freq + phys.phase);
+      const microOsc2 = Math.cos(petalClock * (phys.freq * 0.68) + phys.phase * 1.4);
 
       const b0r = lerp(layer.bud[0][0], layer.open[0][0], lBloom);
       const b0z = lerp(layer.bud[0][1], layer.open[0][1], lBloom);
       const b1r = lerp(layer.bud[1][0], layer.open[1][0], lBloom);
       const b1z = lerp(layer.bud[1][1], layer.open[1][1], lBloom);
       const b2r = lerp(layer.bud[2][0], layer.open[2][0], lBloom);
-      const b2z = lerp(layer.bud[2][1], layer.open[2][1], lBloom);
-      const b3r = lerp(layer.bud[3][0], layer.open[3][0], lBloom);
-      const b3z = lerp(layer.bud[3][1], layer.open[3][1], lBloom);
+      const b2z = lerp(layer.bud[2][1], layer.open[2][1], lBloom) + microOsc * phys.flutterAmp * lBloom;
+      const b3r = lerp(layer.bud[3][0], layer.open[3][0], lBloom) + microOsc2 * phys.flutterAmp * 0.7 * lBloom;
+      const b3z = lerp(layer.bud[3][1], layer.open[3][1], lBloom) + microOsc * phys.flutterAmp * 1.4 * lBloom;
 
       const spin = (1 - lBloom) * 0.58;
-      const az = layer.azOffset + (pIdx / layer.count) * Math.PI * 2 + spin + sway * 0.024;
+      const az = layer.azOffset + (pIdx / layer.count) * Math.PI * 2 + spin + microOsc2 * 0.022;
       const cosA = Math.cos(az), sinA = Math.sin(az);
       const pSeed = pIdx * 2.17 + layer.azOffset * 3.9;
       const cupBase = layer.cupDepth * (0.60 + 0.40 * lBloom);
@@ -2030,7 +2328,14 @@
 
         for (let iv = 0; iv < nv; iv++) {
           const v = (iv / (nv - 1)) * 2 - 1, v2 = v * v;
-          const disp = cupU * v2 - (1 - Math.min(1, Math.abs(v) * 4.2)) * 0.015 * sinUPi + ruffleAmp * v2 * Math.sin(v * 5.0 + u * 4.2 + pSeed);
+          // Дополнительный тонкий рельеф прожилок, проявляющийся при изменении угла камеры
+          const microVein = angleReveal * 0.011 * sinUPi * Math.cos(v * 11.0 + u * 2.5);
+          const organicDef = phys.deformAmp * sinUPi * Math.sin(u * 3.8 + petalClock * 0.9 + phys.phase) * v;
+          const disp = cupU * v2
+                     - (1 - Math.min(1, Math.abs(v) * 4.2)) * 0.016 * sinUPi
+                     + ruffleAmp * v2 * Math.sin(v * 5.0 + u * 4.2 + pSeed)
+                     + microVein + organicDef;
+
           const rPos = (rSpine + inR * disp) * scale;
           const zPos = (zSpine + inZ * disp) * scale;
           const lat = (v * halfW) * scale;
@@ -2043,7 +2348,8 @@
 
       for (let iu = 0; iu < nu; iu++) {
         const u = iu / (nu - 1);
-        const ao = (0.22 + 0.78 * smoothstep(0.0, 0.58, u)) * layer.aoBias;
+        // Мягкие тени от перекрывающихся слоёв у основания
+        const ao = (0.20 + 0.80 * smoothstep(0.0, 0.58, u)) * layer.aoBias;
         const pOff = (iu > 0 ? iu - 1 : 0) * nv;
         const nOff = (iu < nu - 1 ? iu + 1 : nu - 1) * nv;
         const rowOff = iu * nv;
@@ -2060,20 +2366,215 @@
       }
     }
 
-    function renderIntactFlower(gTime, fearAlpha, hushAmt) {
+    // --- УНИКАЛЬНАЯ СЦЕНА: 3D-ЛЕПЕСТОК ОТДЕЛЯЕТСЯ, ПРИБЛИЖАЕТСЯ К КАМЕРЕ И ПРОХОДИТ МИМО ---
+    function renderDetachedHeroPetal(fearAlpha, hushAmt) {
+      if (prefersReducedMotion || fearAlpha <= 0.02 || timeline < T_HERO_DETACH || timeline > T_HERO_END) {
+        return { airProx: 0, airPan: 0 };
+      }
+
+      if (!heroDetachedFired) {
+        heroDetachedFired = true;
+        audioEngine.triggerPetalDetach();
+      }
+
+      const prog = clamp((timeline - T_HERO_DETACH) / (T_HERO_END - T_HERO_DETACH), 0, 1);
+      const ease = easeInOutCubic(prog);
+
+      const layer = PETAL_LAYERS[HERO_LAYER_IDX];
+      const baseAz = layer.azOffset + (HERO_PETAL_IDX / layer.count) * Math.PI * 2;
+      const cosB = Math.cos(baseAz), sinB = Math.sin(baseAz);
+
+      // 3D-траектория в пространстве камеры:
+      // стартует у внешнего края цветка -> мягко разворачивается -> подходит близко к камере -> уходит вправо
+      const worldX = lerp(0.55 * cosB, 1.38, ease) + Math.sin(prog * Math.PI) * 0.22;
+      const worldY = lerp(0.55 * sinB - 0.08, -0.32, ease) + Math.sin(prog * Math.PI * 1.35) * 0.16;
+      const worldZ = lerp(0.28, camDist - 0.62, Math.pow(prog, 0.85));
+
+      // Трёхмерное вращение лепестка (разворачивается плоскостью к зрителю, ловя жемчужный свет по кромке)
+      const tumbleX = 0.25 + prog * 1.45;
+      const tumbleY = -0.35 + prog * 2.15;
+      const tumbleZ = baseAz + prog * 0.85;
+      const cxT = Math.cos(tumbleX), sxT = Math.sin(tumbleX);
+      const cyT = Math.cos(tumbleY), syT = Math.sin(tumbleY);
+      const czT = Math.cos(tumbleZ), szT = Math.sin(tumbleZ);
+
+      const r00 = czT * cyT - szT * sxT * syT, r01 = -szT * cxT, r02 = czT * syT + szT * sxT * cyT;
+      const r10 = szT * cyT + czT * sxT * syT, r11 = czT * cxT,  r12 = szT * syT - czT * sxT * cyT;
+      const r20 = -cxT * syT,                  r21 = sxT,        r22 = cxT * cyT;
+
+      // Строим изогнутую 3D-поверхность того же лепестка (центрированную в локальной точке)
+      const b0r = 0.0,  b0z = -0.18;
+      const b1r = 0.44, b1z = -0.20;
+      const b2r = 0.94, b2z = 0.08;
+      const b3r = 1.12, b3z = 0.26;
+      const maxW = 0.50, cupBase = 0.22;
+
+      for (let iu = 0; iu < HP_NU; iu++) {
+        const u = iu / (HP_NU - 1), om = 1 - u, om2 = om * om, u2 = u * u;
+        const rSp = om2 * om * b0r + 3 * om2 * u * b1r + 3 * om * u2 * b2r + u2 * u * b3r - 0.52;
+        const zSp = om2 * om * b0z + 3 * om2 * u * b1z + 3 * om * u2 * b2z + u2 * u * b3z;
+        const drdu = 3 * om2 * (b1r - b0r) + 6 * om * u * (b2r - b1r) + 3 * u2 * (b3r - b2r);
+        const dzdu = 3 * om2 * (b1z - b0z) + 6 * om * u * (b2z - b1z) + 3 * u2 * (b3z - b2z);
+        const tl = Math.hypot(drdu, dzdu) || 1;
+        const inR = -dzdu / tl, inZ = drdu / tl;
+
+        const sinUPi = Math.sin(u * Math.PI);
+        const halfW = Math.pow(Math.max(0, sinUPi), 0.68) * (0.48 + 0.52 * Math.sin(u * Math.PI * 0.86)) * maxW;
+        const cupU = cupBase * sinUPi;
+        const rowOff = iu * HP_NV;
+
+        for (let iv = 0; iv < HP_NV; iv++) {
+          const v = (iv / (HP_NV - 1)) * 2 - 1, v2 = v * v;
+          const disp = cupU * v2 + Math.sin(v * 4.5 + u * 3.5) * 0.025 * u;
+          const lx = rSp + inR * disp;
+          const ly = v * halfW;
+          const lz = zSp + inZ * disp;
+
+          // Вращение в пространстве и перенос в точку траектории
+          const idx = rowOff + iv;
+          hpX[idx] = r00 * lx + r01 * ly + r02 * lz + worldX;
+          hpY[idx] = r10 * lx + r11 * ly + r12 * lz + worldY;
+          hpZ[idx] = r20 * lx + r21 * ly + r22 * lz + worldZ;
+        }
+      }
+
+      // Растворение лепестка в облачко пыльцы на выходе (prog > 0.72)
+      const dissolveCut = prog > 0.70 ? smoothstep(0.70, 0.98, prog) : 0;
+      const petalFade = (1 - smoothstep(0.76, 1.0, prog)) * fearAlpha;
+
+      // Проекция в экранные координаты (динамический размер ASCII-глифа растёт при приближении к камере!)
+      const denomCenter = Math.max(0.45, camDist - worldZ);
+      const centerSX = W * 0.5 + (worldX * fFocal) / denomCenter;
+      const centerSY = H * 0.5 - (worldY * fFocal) / denomCenter;
+
+      if (dissolveCut > 0.05 && dissolveCut < 0.95 && heroPollenSpawned < 55) {
+        spawnHeroPetalPollen(centerSX, centerSY, 130, -25, 3);
+      }
+
+      if (petalFade > 0.02) {
+        const proximity = clamp((worldZ - 0.3) / (camDist - 0.9), 0, 1);
+        const glyphSize = Math.round(lerp(fFontSize, fFontSize * 1.45, proximity));
+        ctx.save();
+        ctx.font = `500 ${glyphSize}px "JetBrains Mono", "IBM Plex Mono", Consolas, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const strideU = W < 680 ? 2 : 1;
+        for (let iu = 0; iu < HP_NU; iu += strideU) {
+          const u = iu / (HP_NU - 1);
+          if (dissolveCut > 0 && u > (1 - dissolveCut * 1.08)) continue;
+
+          const pOff = (iu > 0 ? iu - 1 : 0) * HP_NV;
+          const nOff = (iu < HP_NU - 1 ? iu + 1 : HP_NU - 1) * HP_NV;
+          const rowOff = iu * HP_NV;
+
+          for (let iv = 0; iv < HP_NV; iv++) {
+            const ivP = iv > 0 ? iv - 1 : 0, ivN = iv < HP_NV - 1 ? iv + 1 : HP_NV - 1;
+            const idx = rowOff + iv;
+            const px3 = hpX[idx], py3 = hpY[idx], pz3 = hpZ[idx];
+            const denom = camDist - pz3;
+            if (denom <= 0.32) continue;
+
+            const sx = W * 0.5 + (px3 * fFocal) / denom;
+            const sy = H * 0.5 - (py3 * fFocal) / denom;
+            if (sx < -24 || sx > W + 24 || sy < -24 || sy > H + 24) continue;
+
+            const dux = hpX[nOff + iv] - hpX[pOff + iv], duy = hpY[nOff + iv] - hpY[pOff + iv], duz = hpZ[nOff + iv] - hpZ[pOff + iv];
+            const dvx = hpX[rowOff + ivN] - hpX[rowOff + ivP], dvy = hpY[rowOff + ivN] - hpY[rowOff + ivP], dvz = hpZ[rowOff + ivN] - hpZ[rowOff + ivP];
+            let nx = duy * dvz - duz * dvy, ny = duz * dvx - dux * dvz, nz = dux * dvy - duy * dvx;
+            const nl = Math.hypot(nx, ny, nz);
+            if (nl < 1e-6) continue;
+            nx /= nl; ny /= nl; nz /= nl;
+
+            const vLen = Math.hypot(-px3, -py3, denom) || 1;
+            const vx = -px3 / vLen, vy = -py3 / vLen, vz = denom / vLen;
+            let ndotv = nx * vx + ny * vy + nz * vz;
+            if (ndotv < 0) { nx = -nx; ny = -ny; nz = -nz; ndotv = -ndotv; }
+
+            const diff = Math.max(0, (nx * L1X + ny * L1Y + nz * L1Z + 0.16) / 1.16);
+            const rim = Math.pow(Math.max(0, 1 - ndotv), 1.8) * 0.72;
+            const isEdge = (iv === 0 || iv === HP_NV - 1 || iu === HP_NU - 1);
+            const lum = clamp(0.14 + diff * 0.62 + rim + (isEdge ? 0.22 : 0), 0.12, 1.0);
+
+            const cIdx = Math.min(RAMP_LEN - 1, Math.max(1, (lum * (RAMP_LEN - 1) + 0.5) | 0));
+            const lutIdx = Math.min(LUT_N - 1, Math.max(0, (lum * (LUT_N - 1)) | 0)) * 3;
+            const lut = (rim > 0.26 || isEdge) ? LUT_PEARL : LUT_PETAL;
+
+            ctx.fillStyle = `rgba(${lut[lutIdx]},${lut[lutIdx + 1]},${lut[lutIdx + 2]},${(petalFade * (0.72 + 0.28 * lum)).toFixed(3)})`;
+            ctx.fillText(RAMP[cIdx], sx, sy);
+          }
+        }
+        ctx.restore();
+      }
+
+      const airProx = Math.sin(prog * Math.PI) * (1 - hushAmt);
+      const airPan = clamp((centerSX / Math.max(1, W)) * 2 - 1, -0.85, 0.85);
+      return { airProx, airPan };
+    }
+
+    // 3D-орбитальные пылинки вокруг сердцевины
+    function renderCoreOrbiters(gTime, fearAlpha, hushAmt) {
+      if (fearAlpha <= 0.02 || timeline < 1.6 || flowerReleased) return;
+      const vis = smoothstep(1.6, 3.1, timeline) * fearAlpha;
+      const orbTime = gTime * (1 - hushAmt * 0.92);
+
+      ctx.save();
+      ctx.font = `400 ${W < 680 ? 10 : 11}px "JetBrains Mono", Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i < coreOrbiters.length; i++) {
+        const o = coreOrbiters[i];
+        const ang = o.az0 + orbTime * o.speed;
+        const r = o.baseR * (1.0 - 0.08 * beatPulse * (1 - hushAmt));
+        const wx = Math.cos(ang) * r;
+        const wy = Math.sin(ang) * r * Math.cos(o.incl);
+        const wz = Math.sin(ang) * r * Math.sin(o.incl) + o.zOff;
+
+        const cx = m00 * wx + m01 * wy + m02 * wz;
+        const cy = m10 * wx + m11 * wy + m12 * wz;
+        const cz = m20 * wx + m21 * wy + m22 * wz;
+        const denom = camDist - cz;
+        if (denom <= 0.4) continue;
+
+        const sx = W * 0.5 + (cx * fFocal) / denom;
+        const sy = H * 0.5 - (cy * fFocal) / denom;
+        const depthAlpha = clamp(0.28 + (cz + 0.6) * 0.55, 0.15, 0.85) * vis;
+        ctx.fillStyle = `rgba(244, 214, 134, ${depthAlpha.toFixed(3)})`;
+        ctx.fillText(o.ch, sx, sy);
+      }
+      ctx.restore();
+    }
+
+    let petalClock = 0;
+    function renderIntactFlower(dt, gTime, fearAlpha, hushAmt) {
       if (flowerReleased || fearAlpha <= 0.01) return;
 
-      const mobile = W < 680;
-      const spinProg = easeInOutSine(Math.min(timeline, T_HUSH_START) / T_HUSH_START);
-      const tremor = beatPulse * 0.014 * fearAlpha * (1 - hushAmt);
-      const curRX = 0.44 + Math.sin(timeline * 0.46) * 0.06 + (Math.random() - 0.5) * tremor;
-      const curRY = -0.34 + spinProg * 0.90 + (Math.random() - 0.5) * tremor;
-      const curRZ = Math.sin(timeline * 0.34) * 0.04;
+      const mobile = W < 680 || isLowEndDevice;
+      // При замирании (hushAmt -> 1) лепестки полностью останавливаются
+      petalClock += dt * (1 - hushAmt);
+
+      // КИНЕМАТОГРАФИЧЕСКАЯ КАМЕРА (приближение + медленный поворот + смена угла к сердцевине + полная остановка перед распадом)
+      const camTime = Math.min(timeline, T_HUSH_START);
+      const pushIn = easeOutCubic(camTime / 4.4);
+      camDist = lerp(3.76, 3.12, pushIn);
+
+      const spinProg = easeInOutSine(camTime / T_HUSH_START);
+      const angleReveal = smoothstep(2.9, 5.6, camTime); // смена угла, открывающая глубину сердцевины и прожилки
+      const tremor = prefersReducedMotion ? 0 : beatPulse * 0.012 * fearAlpha * (1 - hushAmt);
+
+      const curRX = lerp(0.38, 0.62, angleReveal) + Math.sin(camTime * 0.44) * 0.045 + (hash01(frameCount * 7) - 0.5) * tremor;
+      const curRY = -0.36 + spinProg * 0.94 + (hash01(frameCount * 11) - 0.5) * tremor;
+      const curRZ = Math.sin(camTime * 0.32) * 0.035;
+
+      // Призрачный цветок получает мягкое запаздывание движения относительно основного
+      const lagK = 1 - Math.pow(1 - 0.045, dt * 60);
+      ghostLagAngle += ((-camTime * 0.055 - curRY * 0.14) - ghostLagAngle) * lagK * (1 - hushAmt);
+      ghostLagScale += ((1.34 + angleReveal * 0.06) - ghostLagScale) * lagK;
 
       updateCamera(curRX, curRY, curRZ);
       zBuf.fill(-1e9);
 
-      // Новая драматургия: 0–0.7с появление точки, 0.7–2.0с зарождение, 2.0–4.85с раскрытие, 4.85–6.78с тишина
       let grow = 1.0, bloom = 0.0, glowBoost = 0.0;
       if (timeline < T_APPEAR_END) {
         const u = timeline / T_APPEAR_END;
@@ -2096,9 +2597,15 @@
         glowBoost = beatPulse * 0.05 * (1 - hushAmt);
       }
 
-      const breathe = 1.0 + (0.015 * Math.sin(gTime * 2.1) + beatPulse * 0.022 * fearAlpha) * (1 - hushAmt * 0.85);
+      // Пространственные звуки при раскрытии слоёв
+      const layerSoundTimes = [2.15, 2.85, 3.55, 4.15];
+      if (bloomLayerSoundIdx < layerSoundTimes.length && timeline >= layerSoundTimes[bloomLayerSoundIdx]) {
+        audioEngine.triggerPetalUnfurl(bloomLayerSoundIdx);
+        bloomLayerSoundIdx++;
+      }
+
+      const breathe = 1.0 + (0.014 * Math.sin(petalClock * 2.0) + beatPulse * 0.022 * fearAlpha) * (1 - hushAmt);
       const scale = grow * breathe;
-      const sway = Math.sin(gTime * 1.15) * (1 - hushAmt * 0.9);
 
       // 1. Чашечка
       if (timeline > 0.55) {
@@ -2109,48 +2616,59 @@
         }
       }
 
-      // 2. Живая сердцевина Фибоначчи (семена слегка смещаются в такт пульсу)
+      // 2. Живая сердцевина Фибоначчи (глубина сердцевины едва заметно меняется на каждом сердцебиении)
       const coreScale = scale * (0.48 + 0.52 * bloom);
       const coreStep = mobile ? 2 : 1;
-      const seedDrift = (1 - hushAmt * 0.85);
+      const seedDrift = (1 - hushAmt);
+      const coreDepthShift = beatPulse * 0.042 * seedDrift;
+      const spiralReveal = smoothstep(0.30, 0.95, bloom);
+
       for (let i = 0; i < CORE_COUNT; i += coreStep) {
-        const o = i * 7;
+        const o = i * 8;
         const th = corePts[o + 6];
-        const alive = 1.0 + (0.045 * Math.sin(gTime * 2.4 + th * 3.0) + beatPulse * 0.055) * seedDrift;
+        const isSpiral = corePts[o + 7];
+        const alive = 1.0 + (0.042 * Math.sin(petalClock * 2.3 + th * 3.0) + beatPulse * 0.052) * seedDrift;
         const wx = corePts[o] * coreScale * alive;
         const wy = corePts[o + 1] * coreScale * alive;
-        const wz = corePts[o + 2] * coreScale * alive;
+        const wz = corePts[o + 2] * coreScale * alive + coreDepthShift;
         const ao = 0.50 + 0.50 * clamp((wz / (0.26 * coreScale + 0.001) + 1) * 0.5, 0, 1);
-        plot3D(wx, wy, wz, corePts[o + 3], corePts[o + 4], corePts[o + 5], ao, 2, 0.14 + beatPulse * 0.07 * seedDrift);
+        const spiralGlow = isSpiral * spiralReveal * 0.14;
+        plot3D(wx, wy, wz, corePts[o + 3], corePts[o + 4], corePts[o + 5], ao, 2, 0.13 + spiralGlow + beatPulse * 0.06 * seedDrift);
       }
 
-      // 3. 4 слоя объёмных лепестков
+      // 3. 4 слоя объёмных лепестков (пропускаем отделившийся hero-лепесток после T_HERO_DETACH)
       if (timeline > 0.65) {
         const vis = smoothstep(0.65, 1.85, timeline);
         const pScale = scale * (0.30 + 0.70 * vis);
+        const heroGone = !prefersReducedMotion && timeline >= T_HERO_DETACH;
         for (let l = 0; l < PETAL_LAYERS.length; l++) {
           const layer = PETAL_LAYERS[l];
           const lBloom = smoothstep(layer.bStart, layer.bEnd, bloom);
           for (let pi = 0; pi < layer.count; pi++) {
-            renderPetal(layer, pi, lBloom, pScale, sway, glowBoost, mobile);
+            if (heroGone && l === HERO_LAYER_IDX && pi === HERO_PETAL_IDX) continue;
+            renderPetal(layer, l, pi, lBloom, pScale, petalClock, glowBoost, mobile, angleReveal);
           }
         }
       }
 
       if (timeline >= T_DISSOLVE) {
         releaseFlowerParticles();
+        if (!transitionSwellFired) {
+          transitionSwellFired = true;
+          audioEngine.triggerTransitionSwell();
+        }
         return;
       }
 
-      // --- ПРИЗРАЧНЫЙ СИЛУЭТ-ДВОЙНИК ПОЗАДИ (3–7% прозрачности, вращается в обратную сторону, исчезает первым) ---
+      // --- ПРИЗРАЧНЫЙ СИЛУЭТ ПОЗАДИ (с запаздыванием движения, исчезает первым) ---
       const ghostFadeIn = smoothstep(0.75, 2.2, timeline);
-      const ghostFadeOut = 1.0 - smoothstep(6.2, 7.1, timeline);
-      const ghostAlpha = ghostFadeIn * ghostFadeOut * fearAlpha * 0.062;
+      const ghostFadeOut = 1.0 - smoothstep(6.05, 6.72, timeline);
+      const ghostAlpha = ghostFadeIn * ghostFadeOut * fearAlpha * 0.058;
       if (ghostAlpha > 0.004) {
         ctx.save();
         ctx.translate(W * 0.5 + 10, H * 0.5 - 6);
-        ctx.rotate(-timeline * 0.055); // медленное вращение в противоположную сторону
-        ctx.scale(1.36, 1.36);
+        ctx.rotate(ghostLagAngle);
+        ctx.scale(ghostLagScale, ghostLagScale);
         ctx.translate(-W * 0.5, -H * 0.5);
         ctx.globalAlpha = ghostAlpha;
         ctx.font = `400 ${fFontSize}px "JetBrains Mono", Consolas, monospace`;
@@ -2170,15 +2688,17 @@
         ctx.restore();
       }
 
-      // --- ОСНОВНОЙ ЦВЕТОК ---
+      // --- ОСНОВНОЙ ЦВЕТОК (в самый конец паузы 7.12–7.44с лепестки чуть притухают, выделяя золотую сердцевину) ---
+      const preDissolveCoreSolo = smoothstep(7.08, T_DISSOLVE - 0.04, timeline);
+      const petalOpacity = fearAlpha * (1.0 - preDissolveCoreSolo * 0.72);
+
       ctx.save();
-      ctx.globalAlpha = fearAlpha;
       ctx.font = `500 ${fFontSize}px "JetBrains Mono", "IBM Plex Mono", Consolas, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      const crimsonBeat = beatPulse * 30 * fearAlpha * (1 - hushAmt);
-      const tearActive = gTime < tearEndTime && hushAmt < 0.3;
+      const crimsonBeat = beatPulse * 28 * fearAlpha * (1 - hushAmt);
+      const tearActive = !prefersReducedMotion && gTime < tearEndTime && hushAmt < 0.25;
 
       for (let row = 0; row < fRows; row++) {
         const py = fOffsetY + (row + 0.5) * fCellH;
@@ -2199,11 +2719,12 @@
           const lum = lumBuf[idx], mat = matBuf[idx];
           const cIdx = Math.min(RAMP_LEN - 1, Math.max(1, (lum * (RAMP_LEN - 1) + 0.5) | 0));
           const lutIdx = Math.min(LUT_N - 1, Math.max(0, (lum * (LUT_N - 1)) | 0)) * 3;
-          const lut = mat === 2 ? LUT_CORE : (mat === 1 ? LUT_RIM : (mat === 3 ? LUT_CALYX : LUT_PETAL));
+          const lut = mat === 2 ? LUT_CORE : (mat === 4 ? LUT_PEARL : (mat === 1 ? LUT_RIM : (mat === 3 ? LUT_CALYX : LUT_PETAL)));
 
           const pulseR = mat === 0 ? crimsonBeat * (1 - lum * 0.65) : 0;
           const rr = Math.min(255, (lut[lutIdx] + pulseR) | 0);
-          ctx.fillStyle = `rgb(${rr},${lut[lutIdx + 1]},${lut[lutIdx + 2]})`;
+          const a = mat === 2 ? fearAlpha : petalOpacity;
+          ctx.fillStyle = a >= 0.99 ? `rgb(${rr},${lut[lutIdx + 1]},${lut[lutIdx + 2]})` : `rgba(${rr},${lut[lutIdx + 1]},${lut[lutIdx + 2]},${a.toFixed(3)})`;
           ctx.fillText(RAMP[cIdx], fOffsetX + (col + 0.5) * fCellW + rowShiftX, py);
         }
       }
@@ -2236,12 +2757,12 @@
     function resize() {
       W = window.innerWidth;
       H = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, isLowEndDevice ? 1.5 : 2);
       canvas.width = Math.floor(W * dpr);
       canvas.height = Math.floor(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      if (W >= 1100) { fFontSize = 11.5; fCols = 96; fRows = 58; }
+      if (W >= 1100 && !isLowEndDevice) { fFontSize = 11.5; fCols = 96; fRows = 58; }
       else if (W >= 720) { fFontSize = 10.5; fCols = 84; fRows = 52; }
       else {
         fFontSize = 9.5;
@@ -2276,9 +2797,16 @@
       entered = true;
       timeline = 0.0;
       birthWaveFired = false;
+      heroDetachedFired = false;
+      heroPollenSpawned = 0;
+      transitionSwellFired = false;
+      bloomLayerSoundIdx = 0;
       firefliesSeededFromPollen = false;
       soloFirefly.active = false;
       soloFirefly.handedOff = false;
+      petalClock = 0;
+      rootPhaseTime = 0;
+      ghostLagAngle = 0;
       entryVeil.classList.add('is-gone');
 
       const audioOn = audioEngine.enableOnRitual();
@@ -2287,7 +2815,7 @@
         btnA.classList.toggle('is-muted', !audioOn);
         btnA.setAttribute('aria-pressed', String(audioOn));
       }
-      nextTearTime = gTime + 2.4;
+      nextTearTime = gTime + 2.6;
       nextGustTime = gTime + 19.0;
       nextStalkGlitchTime = gTime + 46.0;
     }
@@ -2301,12 +2829,15 @@
 
     function hardResetToAct1() {
       timeline = 0.0; morph = 0.0; flowerReleased = false;
-      birthWaveFired = false; firefliesSeededFromPollen = false;
+      birthWaveFired = false; heroDetachedFired = false; heroPollenSpawned = 0;
+      transitionSwellFired = false; bloomLayerSoundIdx = 0;
+      firefliesSeededFromPollen = false;
       soloFirefly.active = false; soloFirefly.handedOff = false;
+      petalClock = 0; rootPhaseTime = 0; ghostLagAngle = 0; ghostLagScale = 1.32;
       particles.length = 0; pulseWaves.length = 0; brushedPollen.length = 0; birds.length = 0;
       activeGust = null; holdingField = false; holdAmount = 0;
       fieldGlitch = 0; shakeEnergy = 0; pollenScrambleDone = false;
-      nextTearTime = gTime + 2.4; nextFlockTime = gTime + 15.0;
+      nextTearTime = gTime + 2.6; nextFlockTime = gTime + 15.0;
       nextGustTime = gTime + 19.0; nextStalkGlitchTime = gTime + 46.0;
       folioLayer.classList.remove('is-ready', 'is-still');
       folioLayer.style.opacity = '0';
@@ -2320,8 +2851,19 @@
       showToast(skyModeSetting === 'auto' ? `время: авто (${SKY_PALETTES[resolveActualSkyKey()].label})` : `режим: ${SKY_PALETTES[skyModeSetting].label}`);
     }
 
+    // При потере видимости вкладки корректно приостанавливаем временную шкалу и звук
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        audioEngine.pauseForHidden(true);
+      } else {
+        lastTs = 0;
+        audioEngine.pauseForHidden(false);
+      }
+    });
+
     function tick(ts) {
       requestAnimationFrame(tick);
+      if (document.hidden) { lastTs = 0; return; }
       if (!lastTs) lastTs = ts;
       const dt = Math.min((ts - lastTs) / 1000, 0.05);
       lastTs = ts;
@@ -2340,16 +2882,16 @@
         if (resetFade > 0) resetFade = Math.max(0, resetFade - dt * 1.8);
       }
 
-      // Первая едва заметная волна при появлении точки (0.15с)
       if (!birthWaveFired && timeline >= 0.15) {
         birthWaveFired = true;
         spawnPulseWave(false);
       }
 
-      // Короткое кинематографичное замирание перед распадом (6.78 – 7.30с)
-      const hushIn = smoothstep(T_HUSH_START, T_HUSH_START + 0.14, timeline);
+      // Короткое кинематографичное замирание перед распадом (6.72 – 7.34с)
+      const hushIn = smoothstep(T_HUSH_START, T_HUSH_START + 0.16, timeline);
       const hushOut = 1.0 - smoothstep(T_HUSH_END, T_DISSOLVE, timeline);
       const hushAmt = clamp(hushIn * hushOut, 0, 1);
+      const preHushRollOff = smoothstep(5.85, T_HUSH_START, timeline) * (1 - smoothstep(T_DISSOLVE, T_MORPH_START + 1.0, timeline));
 
       const mLerp = Math.min(1, dt * 6.0);
       smoothMouseX += (normMouseX - smoothMouseX) * mLerp;
@@ -2366,11 +2908,11 @@
       const fieldDt = dt * lerp(1.0, 0.16, holdAmount);
       fieldTime += fieldDt;
 
-      // Сердцебиение Акта I (при замирании перед распадом — пауза!)
-      const tensionRise = smoothstep(4.8, 6.7, timeline) * fearAlpha;
-      const bpm = lerp(118 + tensionRise * 20, 54, morph);
+      // Двойное сердцебиение Акта I (останавливается во время замирания)
+      const tensionRise = smoothstep(4.8, 6.6, timeline) * fearAlpha;
+      const bpm = lerp(116 + tensionRise * 20, 54, morph);
       const beatPeriod = 60 / Math.max(40, bpm);
-      if (hushAmt < 0.45) {
+      if (hushAmt < 0.35) {
         beatClock += dt;
         if (beatClock >= beatPeriod) { beatClock -= beatPeriod; beatLub = false; beatDub = false; }
         if (!beatLub) {
@@ -2390,21 +2932,20 @@
           }
         }
       }
-      beatPulse *= Math.pow(hushAmt > 0.45 ? 0.72 : 0.84, dt * 60);
+      beatPulse *= Math.pow(hushAmt > 0.35 ? 0.70 : 0.84, dt * 60);
 
-      // Полосы разрыва Акта I (отключаются во время замирания)
-      if (fearAlpha > 0.30 && hushAmt < 0.25 && gTime >= nextTearTime) {
+      // Редкие полосы разрыва (отключены при reduced-motion и замирании)
+      if (!prefersReducedMotion && fearAlpha > 0.30 && hushAmt < 0.25 && gTime >= nextTearTime) {
         tearStrips = [];
-        const cnt = 2 + ((Math.random() * 2) | 0);
+        const cnt = 2 + ((hash01(frameCount) * 2) | 0);
         for (let b = 0; b < cnt; b++) {
-          const y0 = H * (0.16 + Math.random() * 0.68);
-          tearStrips.push({ y0, y1: y0 + 6 + Math.random() * 18, dx: (Math.random() > 0.5 ? 1 : -1) * (7 + Math.random() * 16) });
+          const y0 = H * (0.16 + hash01(frameCount + b * 17) * 0.68);
+          tearStrips.push({ y0, y1: y0 + 6 + hash01(frameCount + b * 29) * 16, dx: (b % 2 === 0 ? 1 : -1) * (7 + hash01(frameCount + b * 41) * 15) });
         }
-        tearEndTime = gTime + (0.055 + Math.random() * 0.028);
-        nextTearTime = gTime + (2.5 + Math.random() * 2.8);
+        tearEndTime = gTime + 0.068;
+        nextTearTime = gTime + 2.8 + hash01(frameCount + 7) * 2.6;
       }
 
-      // Порывы ветра Акта II
       if (calmAlpha > 0.85 && gTime >= nextGustTime && holdAmount < 0.35) {
         activeGust = { startTime: gTime, visualDelay: 0.55, duration: 3.8 + Math.random() * 0.9, strength: 0.9 + Math.random() * 0.45 };
         audioEngine.triggerWindGust(holdAmount);
@@ -2412,8 +2953,7 @@
       }
       if (activeGust && (gTime - activeGust.startTime) > (activeGust.visualDelay + activeGust.duration + 0.4)) activeGust = null;
 
-      // Микро-сбой одного колоса раз в 35–48с
-      if (calmAlpha > 0.90 && gTime >= nextStalkGlitchTime && wheatStalks.length > 0) {
+      if (!prefersReducedMotion && calmAlpha > 0.90 && gTime >= nextStalkGlitchTime && wheatStalks.length > 0) {
         const fgPool = wheatStalks.filter(s => s.layer >= 4);
         glitchStalkIdx = wheatStalks.indexOf(fgPool[(Math.random() * fgPool.length) | 0]);
         glitchStalkEndTime = gTime + 0.082;
@@ -2432,30 +2972,30 @@
       const rustleLevel = clamp((ptrSpeedSmooth - 1.5) / 28, 0, 1);
       const rustlePan = clamp((ptrX / Math.max(1, W)) * 2 - 1, -0.92, 0.92);
 
-      // Фон (при штиле в Акте II небо чуть темнее)
+      // Фон
       const bgMix = smoothstep(0.08, 0.85, morph);
       const calmDark = 1 - holdAmount * 0.28 * calmAlpha;
-      const bgR = Math.round(lerp(4, curSky.bg[0] * calmDark, bgMix));
-      const bgG = Math.round(lerp(4, curSky.bg[1] * calmDark, bgMix));
-      const bgB = Math.round(lerp(6, curSky.bg[2] * calmDark, bgMix));
-      ctx.fillStyle = `rgb(${bgR},${bgG},${bgB})`;
+      ctx.fillStyle = `rgb(${Math.round(lerp(4, curSky.bg[0] * calmDark, bgMix))},${Math.round(lerp(4, curSky.bg[1] * calmDark, bgMix))},${Math.round(lerp(6, curSky.bg[2] * calmDark, bgMix))})`;
       ctx.fillRect(0, 0, W, H);
 
-      // --- ПОРЯДОК СЛОЁВ ЕДИНОГО ХОЛСТА ---
+      // --- ПОРЯДОК СЛОЁВ ЕДИНОГО ХОЛСТА (ЗАДНИЙ -> СРЕДНИЙ -> ПЕРЕДНИЙ ПЛАН) ---
       renderAct2Scene(dt, fieldDt, gTime, fieldTime, calmAlpha, liveWindVal);
-      renderSpaceDust(dt, gTime, fearAlpha, hushAmt, 'far');
+      renderSubtleSpaceScatter(fearAlpha, hushAmt);
+      renderSpaceDust(dt, gTime, fearAlpha, morph, hushAmt, 'far');
       updateAndRenderPulseWaves(dt, fearAlpha, hushAmt);
-      renderRoots(gTime, morph, hushAmt);
+      renderRoots(dt, morph, hushAmt);
       renderAct1EdgeStatic(gTime, fearAlpha, hushAmt);
-      renderIntactFlower(gTime, fearAlpha, hushAmt);
-      renderSpaceDust(dt, gTime, fearAlpha, hushAmt, 'mid');
+      renderIntactFlower(dt, gTime, fearAlpha, hushAmt);
+      renderCoreOrbiters(gTime, fearAlpha, hushAmt);
+      renderSpaceDust(dt, gTime, fearAlpha, morph, hushAmt, 'mid');
       updateSoloFirefly(dt, gTime, morph, hushAmt);
       updateAndDrawParticles(dt, gTime, morph);
-      renderSpaceDust(dt, gTime, fearAlpha, hushAmt, 'near');
+      const heroAir = renderDetachedHeroPetal(fearAlpha, hushAmt);
+      renderSpaceDust(dt, gTime, fearAlpha, morph, hushAmt, 'near');
       renderBotanicalMarkup(fearAlpha);
-      renderDarkVignette(fearAlpha);
+      renderDarkVignette(fearAlpha, hushAmt);
 
-      if (fearAlpha > 0.30 && hushAmt < 0.25 && gTime < tearEndTime) {
+      if (!prefersReducedMotion && fearAlpha > 0.30 && hushAmt < 0.25 && gTime < tearEndTime) {
         ctx.fillStyle = `rgba(148, 42, 56, ${(0.11 * fearAlpha).toFixed(3)})`;
         for (let b = 0; b < tearStrips.length; b++) ctx.fillRect(0, tearStrips[b].y0, W, 1);
       }
@@ -2475,7 +3015,7 @@
       cornerControls.classList.toggle('is-visible', cardOp > 0.5);
       if (cardOp > 0.01) updatePollenTextAssembly(textAssembly, frameCount);
 
-      audioEngine.update(morph, liveWindVal, gTime, holdAmount, rustleLevel, rustlePan, hushAmt);
+      audioEngine.update(morph, liveWindVal, gTime, holdAmount, rustleLevel, rustlePan, hushAmt, preHushRollOff, heroAir.airProx, heroAir.airPan);
       ptrVelX *= 0.84; ptrVelY *= 0.84;
     }
 
@@ -2492,7 +3032,7 @@
       if (lastPtrX > -5000) {
         const dx = e.clientX - lastPtrX, dy = e.clientY - lastPtrY;
         ptrVelX = clamp(dx, -54, 54); ptrVelY = clamp(dy, -54, 54);
-        if (entered && morph > 0.80 && !holdingField) {
+        if (!prefersReducedMotion && entered && morph > 0.80 && !holdingField) {
           const dir = dx > 14 ? 1 : (dx < -14 ? -1 : 0);
           if (dir !== 0 && lastDirSign !== 0 && dir !== lastDirSign && Math.abs(dx) > 22) {
             shakeEnergy += 1.05;
