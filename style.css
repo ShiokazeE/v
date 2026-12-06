@@ -550,3 +550,44 @@ html, body {
     padding-left: 0;
   }
 }
+
+
+/* Живой статус и локальное время в шапке визитки */
+.folio-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.folio-name {
+  cursor: pointer;
+}
+
+.folio-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--dusk-sand);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dusk-gold);
+  box-shadow: 0 0 8px rgba(207, 176, 110, 0.55);
+  animation: statusBreath 2.8s ease-in-out infinite;
+}
+
+@keyframes statusBreath {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.device-preview {
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+}

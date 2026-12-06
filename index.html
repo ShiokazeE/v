@@ -8,14 +8,14 @@
 </head>
 <body>
 
-  <!-- ЕДИНЫЙ ПОЛНОЭКРАННЫЙ ХОЛСТ -->
+  <!-- ЕДИНЫЙ ПОЛНОЭКРАННЫЙ ХОЛСТ (Акт 0: Глаз -> Акт I: 3D-Цветок -> Акт II: Поле) -->
   <canvas id="scene-canvas" aria-label="Интерактивная ASCII-сцена"></canvas>
 
-  <!-- РИТУАЛ ВХОДА ([ закрыть глаза ]) -->
+  <!-- РИТУАЛ ВХОДА -->
   <section class="entry-veil" id="entry-veil" aria-label="Вход в сцену">
     <div class="entry-spacer" aria-hidden="true"></div>
-    <button type="button" id="btn-enter" class="entry-btn">[ close eyes ]</button>
-    <div class="entry-sub">It’s better with headphones. · enter / space</div>
+    <button type="button" id="btn-enter" class="entry-btn">[ открыть глаза ]</button>
+    <div class="entry-sub">лучше в наушниках · enter / space</div>
   </section>
 
   <!-- АКТ II: ВИЗИТКА В НЕБЕ НАД ПОЛЕМ -->
@@ -23,11 +23,15 @@
     <div class="folio-wrap">
       <article class="folio-card" id="folio-card">
         <header class="folio-head">
-          <h1 class="folio-name" id="view-name">shiokaze</h1>
+          <div class="folio-title-group">
+            <h1 class="folio-name" id="view-name" title="Двойной клик — падающая звезда">shiokaze</h1>
+            <span class="folio-status" id="folio-status" title="Локальное время"><span class="status-dot"></span><span id="live-clock">--:--</span></span>
+          </div>
           <p class="folio-role" id="view-subtitle">dev · tools · dark minimalism</p>
         </header>
 
-        <p class="folio-bio" id="view-bio">17 y.o. Russia.</p>
+        <p class="folio-bio" id="view-bio">Делаю минималистичные веб-страницы и небольшие утилиты.
+Люблю тёмную эстетику, тишину и внимание к деталям.</p>
 
         <!-- Проект и девайсы -->
         <section class="folio-projects" id="view-projects" aria-label="Проект и девайсы">
@@ -49,7 +53,7 @@
             </div>
           </div>
 
-          <div class="proj-row is-device" data-silhouette="lighthouse" data-device-img="mouse.png" data-device-name="A7 V3 Ultra+" data-device-sub="мышь · 2.4GHz">
+          <div class="proj-row is-device" data-silhouette="lighthouse" data-device-img="mouse.png" data-device-name="A7 V3 Ultra+" data-device-sub="мышь · 2.4GHz · wireless">
             <button type="button" class="proj-trigger" aria-expanded="false">
               <span class="proj-left">
                 <span class="proj-year">gear</span>
@@ -66,7 +70,7 @@
             </div>
           </div>
 
-          <div class="proj-row is-device" data-silhouette="pylon" data-device-img="keyboard.png" data-device-name="G75 Pro" data-device-sub="клавиатура · 75%">
+          <div class="proj-row is-device" data-silhouette="pylon" data-device-img="keyboard.png" data-device-name="G75 Pro" data-device-sub="клавиатура · 75% · wired">
             <button type="button" class="proj-trigger" aria-expanded="false">
               <span class="proj-left">
                 <span class="proj-year">gear</span>
@@ -105,7 +109,7 @@
         </footer>
       </article>
 
-      <!-- Всплывающая карточка превью девайса (десктоп, при наведении) -->
+      <!-- Всплывающая карточка превью девайса (десктоп, с мягким 3D-наклоном) -->
       <aside class="device-preview" id="device-preview" aria-hidden="true">
         <div class="device-preview-stage">
           <img id="device-preview-img" src="" alt="">
@@ -118,8 +122,9 @@
     </div>
   </main>
 
-  <!-- ТИХИЕ ИКОНКИ В ПРАВОМ НИЖНЕМ УГЛУ (ТОЛЬКО В АКТЕ II, БЕЗ НАСТРОЕК) -->
+  <!-- ТИХИЕ ИКОНКИ В ПРАВОМ НИЖНЕМ УГЛУ (ТОЛЬКО В АКТЕ II) -->
   <nav class="corner-controls" id="corner-controls" aria-label="Управление сценой">
+    <button type="button" id="btn-wind" class="corner-btn" title="Порыв ветра (Space)">≈</button>
     <button type="button" id="btn-replay" class="corner-btn" title="Заново (R)">↻</button>
     <button type="button" id="btn-audio" class="corner-btn" title="Звук (M)" aria-pressed="false">♪</button>
     <button type="button" id="btn-sky-mode" class="corner-btn" title="Время суток (T)">◐</button>

@@ -248,6 +248,40 @@
       });
     }
 
+    // Мягкий 3D-наклон карточки превью девайса за курсором
+    const folioCard = document.getElementById('folio-card');
+    if (folioCard && previewBox) {
+      folioCard.addEventListener('pointermove', e => {
+        if (!previewBox.classList.contains('is-visible')) return;
+        const rect = folioCard.getBoundingClientRect();
+        const nx = clamp((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5, -0.5, 0.5);
+        const ny = clamp((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5, -0.5, 0.5);
+        previewBox.style.transform = `perspective(700px) rotateY(${(nx * 14).toFixed(1)}deg) rotateX(${(-ny * 12).toFixed(1)}deg)`;
+      }, { passive: true });
+      folioCard.addEventListener('pointerleave', () => {
+        previewBox.style.transform = '';
+      });
+    }
+
+    // Живые часы в шапке визитки
+    const clockEl = document.getElementById('live-clock');
+    function updateClock() {
+      if (!clockEl) return;
+      const now = new Date();
+      clockEl.textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    }
+    updateClock();
+    setInterval(updateClock, 15000);
+
+    // Двойной клик по нику -> золотая падающая звезда в небе
+    const nameEl = document.getElementById('view-name');
+    if (nameEl) {
+      nameEl.addEventListener('dblclick', () => {
+        engine.spawnMeteor();
+        showToast('★ загадано');
+      });
+    }
+
     collectFolioTextTargets();
   }
 
@@ -592,6 +626,27 @@
       },
       triggerHeartbeat: playHeartbeat,
       triggerPetalUnfurl,
+      triggerEyeOpen() {
+        if (!ctx || !enabled || !pinkBuf) return;
+        try {
+          const now = ctx.currentTime;
+          const src = ctx.createBufferSource();
+          src.buffer = pinkBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(220, now);
+          bp.frequency.exponentialRampToValueAtTime(520, now + 1.4);
+          bp.frequency.exponentialRampToValueAtTime(140, now + 3.2);
+          bp.Q.value = 1.2;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(0.085, now + 0.6);
+          g.gain.linearRampToValueAtTime(0.11, now + 2.2);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 3.45);
+          src.connect(bp); bp.connect(g); g.connect(master);
+          src.start(now); src.stop(now + 3.55);
+        } catch (_) {}
+      },
       triggerPetalDetach,
       triggerTransitionSwell,
       triggerWindGust,
@@ -801,6 +856,224 @@
     // Запаздывающий призрачный силуэт
     let ghostLagAngle = 0.0;
     let ghostLagScale = 1.32;
+
+    /* --- Акт 0: Полноэкранный ASCII-глаз (монохром + холодно-лиловый, ресницы, моргание, трекинг зрачка) --- */
+    const T_EYE_DURATION = 4.65;
+    let eyeTime = 0.0;
+    let eyeDone = false;
+    const EYE_RAMP = ' .,:;-=+*#%@';
+    const EYE_RAMP_LEN = EYE_RAMP.length;
+
+    // Падающие звёзды (метеоры) в Акте II
+    const meteors = [];
+    function spawnMeteor() {
+      if (meteors.length > 4) return;
+      const startX = W * (0.18 + Math.random() * 0.55);
+      const startY = H * (0.05 + Math.random() * 0.20);
+      meteors.push({
+        x: startX, y: startY,
+        vx: 380 + Math.random() * 220,
+        vy: 140 + Math.random() * 95,
+        age: 0, life: 0.72 + Math.random() * 0.35
+      });
+    }
+
+    function renderEyePrologue(t) {
+      ctx.fillStyle = '#040406';
+      ctx.fillRect(0, 0, W, H);
+
+      // 0.00–0.55с: открытие век
+      // 0.55–2.05с: живой взгляд и фокусировка
+      // 2.05–2.55с: чёткое реалистичное моргание (IRIS_LOCK // OCCLUDED)
+      // 2.55–3.15с: повторное открытие и фиксация зрачка
+      // 3.15–4.65с: мощный зум в зрачок -> переход в Акт I
+      const openInit = easeOutCubic(clamp(t / 0.55, 0, 1));
+      const blinkEnv = (t > 2.05 && t < 2.60)
+        ? Math.sin(clamp((t - 2.05) / 0.55, 0, 1) * Math.PI)
+        : 0;
+      const lidOpen = clamp(openInit * (1 - blinkEnv * 0.96), 0.02, 1);
+
+      const zoomT = smoothstep(3.15, T_EYE_DURATION, t);
+      const zoom = 1.0 + Math.pow(zoomT, 2.3) * 6.5;
+
+      const globalFade = (1.0 - smoothstep(4.28, T_EYE_DURATION, t)) * smoothstep(0.0, 0.22, t);
+      if (globalFade <= 0.01) return;
+
+      const mobile = W < 680 || isLowEndDevice;
+      const cellW = mobile ? 8.0 : 7.2;
+      const cellH = mobile ? 12.0 : 10.8;
+      const fontSize = mobile ? 10.5 : 10.0;
+
+      const cols = Math.ceil(W / cellW);
+      const rows = Math.ceil(H / cellH);
+      const cx = W * 0.5;
+      const cy = H * 0.5;
+      const eyeScale = Math.min(W * 0.44, H * 0.52) * zoom;
+
+      // Живое движение взгляда до начала зума
+      const gazeAmt = (1 - zoomT);
+      const gazeX = (0.07 * Math.sin(t * 1.55) + 0.03 * Math.cos(t * 2.9)) * gazeAmt;
+      const gazeY = (-0.025 * Math.cos(t * 1.25)) * gazeAmt;
+
+      const pupilR = 0.21 + 0.022 * Math.sin(t * 4.2) + zoomT * 0.11;
+      const irisR = 0.48;
+
+      // Координаты центра зрачка на экране (для тонкой рамки трекинга)
+      const pupilScreenX = cx + gazeX * eyeScale;
+      const pupilScreenY = cy + gazeY * eyeScale;
+      const pupilScreenR = pupilR * eyeScale;
+
+      ctx.save();
+      ctx.font = `500 ${fontSize}px "JetBrains Mono", "IBM Plex Mono", Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let r = 0; r < rows; r++) {
+        const py = (r + 0.5) * cellH;
+        const ny = (py - cy) / eyeScale;
+
+        // Ограничиваем вертикальную область, чтобы не тратить CPU на пустую черноту сверху/снизу
+        if (Math.abs(ny) > 1.25) continue;
+
+        for (let c = 0; c < cols; c++) {
+          const px = (c + 0.5) * cellW;
+          const nx = (px - cx) / eyeScale;
+          if (Math.abs(nx) > 1.65) continue;
+
+          // Миндалевидная форма разреза век
+          const xNorm = nx * 0.74;
+          const lidCurve = Math.max(0, 1.0 - xNorm * xNorm);
+          const upperLid = 0.54 * Math.pow(lidCurve, 0.82) * lidOpen;
+          const lowerLid = -0.46 * Math.pow(lidCurve, 0.90) * lidOpen;
+          const insideEye = (Math.abs(xNorm) < 1.0) && (ny < upperLid && ny > lowerLid);
+
+          const ix = nx - gazeX;
+          const iy = ny - gazeY;
+          const dist = Math.hypot(ix, iy);
+          const ang = Math.atan2(iy, ix);
+
+          let lum = 0;
+          let violetMix = 0.25; // фирменный холодный серебристо-лиловый оттенок как в видео
+
+          if (!insideEye) {
+            // Контрастная фактурная кожа век и ресницы
+            const isUpperRegion = ny >= 0;
+            const lidDist = Math.abs(xNorm) < 1.0
+              ? (isUpperRegion ? ny - upperLid : lowerLid - ny)
+              : Math.hypot(Math.abs(xNorm) - 1.0, ny);
+
+            // Тёмная складка и чёткие тёмные ресницы вдоль верхнего века
+            const upperFold = Math.exp(-Math.pow((lidDist - 0.16) / 0.08, 2));
+            const lowerGlow = !isUpperRegion ? Math.exp(-Math.pow((lidDist - 0.14) / 0.22, 2)) : 0;
+
+            let lashDarken = 1.0;
+            if (isUpperRegion && Math.abs(xNorm) < 0.96 && lidDist > 0.0 && lidDist < 0.24) {
+              // Изогнутые ресницы веером вверх
+              const lashWave = Math.sin((nx - ny * 0.35 * Math.sign(nx || 1)) * 42.0);
+              if (lashWave > 0.25) lashDarken = 0.14;
+            }
+            // Тёмная подводка по самому краю века
+            const rimDark = smoothstep(0.0, 0.045, lidDist);
+
+            const radialFade = Math.exp(-(nx * nx * 0.42 + ny * ny * 1.15));
+            const baseSkin = (isUpperRegion ? (0.14 + upperFold * 0.62) : (0.12 + lowerGlow * 0.72)) * radialFade;
+            lum = clamp(baseSkin * lashDarken * (0.25 + 0.75 * rimDark) * (1 - zoomT * 0.7), 0, 0.92);
+            violetMix = 0.48;
+          } else if (dist < pupilR) {
+            // Глубокий чёрный зрачок с чёткими яркими круглыми бликами
+            const g1 = Math.exp(-Math.pow((ix + 0.08) / 0.048, 2) - Math.pow((iy + 0.075) / 0.048, 2));
+            const g2 = Math.exp(-Math.pow((ix - 0.075) / 0.032, 2) - Math.pow((iy - 0.085) / 0.032, 2)) * 0.75;
+            const g3 = Math.exp(-Math.pow((ix + 0.02) / 0.022, 2) - Math.pow((iy - 0.11) / 0.022, 2)) * 0.45;
+            const spark = g1 + g2 + g3;
+            if (spark > 0.16) {
+              lum = clamp(spark * 1.05, 0, 1);
+              violetMix = 0.05;
+            } else {
+              continue;
+            }
+          } else if (dist < irisR) {
+            // Высококонтрастная радужка с радиальными лучами и тёмным лимбальным кольцом
+            const irFrac = (dist - pupilR) / (irisR - pupilR);
+            const rays = 0.5 + 0.5 * Math.sin(ang * 38.0 + Math.sin(ang * 11.0 + dist * 18.0) * 1.2);
+            const fine = 0.5 + 0.5 * Math.cos(ang * 72.0 - dist * 24.0);
+            const limbal = 1.0 - smoothstep(0.78, 0.98, irFrac) * 0.88;
+            const lidShadow = smoothstep(upperLid - 0.14, upperLid, ny);
+
+            lum = clamp((0.36 + rays * 0.44 + fine * 0.18) * limbal * (1 - lidShadow * 0.55), 0.06, 1.0);
+            violetMix = 0.28 + irFrac * 0.22;
+
+            // Блик на радужке
+            const catchlight = Math.exp(-Math.pow((ix + 0.16) / 0.065, 2) - Math.pow((iy + 0.14) / 0.055, 2));
+            if (catchlight > 0.22) {
+              lum = clamp(lum + catchlight * 0.55, 0, 1);
+              violetMix = 0.04;
+            }
+          } else {
+            // Белок глаза (склера) — яркая плотная сетка с мягкой тенью от верхнего века и лимба
+            const scleraBase = clamp(1.0 - Math.abs(xNorm) * 0.36, 0.30, 1.0);
+            const topSh = smoothstep(upperLid - 0.15, upperLid, ny);
+            const botSh = smoothstep(lowerLid + 0.10, lowerLid, ny);
+            const irisRim = smoothstep(irisR, irisR + 0.04, dist);
+            lum = clamp(scleraBase * (1 - topSh * 0.62 - botSh * 0.35) * (0.35 + 0.65 * irisRim), 0.10, 0.96);
+            violetMix = 0.16;
+          }
+
+          const finalAlpha = clamp(lum * globalFade, 0, 1);
+          if (finalAlpha < 0.05) continue;
+
+          // Серебристо-белый + мягкий холодный лиловый оттенок в полутонах
+          const rr = Math.round(lerp(236, 194, violetMix * (1 - lum * 0.55)));
+          const gg = Math.round(lerp(234, 168, violetMix * (1 - lum * 0.45)));
+          const bb = Math.round(lerp(244, 232, violetMix * (1 - lum * 0.35)));
+
+          const ci = Math.min(EYE_RAMP_LEN - 1, Math.max(1, (lum * (EYE_RAMP_LEN - 1) + 0.5) | 0));
+          ctx.fillStyle = `rgba(${rr},${gg},${bb},${finalAlpha.toFixed(3)})`;
+          ctx.fillText(EYE_RAMP[ci], px, py);
+        }
+      }
+
+      // --- ТОНКИЙ КРАСНЫЙ ТРЕКИНГ ЗРАЧКА И МИКРО-ПОДПИСИ (КАК В ВИДЕО) ---
+      const hudAlpha = smoothstep(0.65, 1.15, t) * (1 - smoothstep(3.45, 4.10, t)) * globalFade;
+      if (hudAlpha > 0.02) {
+        const boxR = clamp(pupilScreenR * 1.18, 22, Math.min(W, H) * 0.28);
+        const corner = Math.max(8, boxR * 0.24);
+        const isBlink = blinkEnv > 0.45;
+
+        ctx.strokeStyle = `rgba(196, 54, 72, ${(0.55 * hudAlpha).toFixed(3)})`;
+        ctx.lineWidth = 1;
+
+        if (!isBlink) {
+          // Тонкие уголки рамки вокруг зрачка
+          const x0 = pupilScreenX - boxR, x1 = pupilScreenX + boxR;
+          const y0 = pupilScreenY - boxR, y1 = pupilScreenY + boxR;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0 + corner); ctx.lineTo(x0, y0); ctx.lineTo(x0 + corner, y0);
+          ctx.moveTo(x1 - corner, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + corner);
+          ctx.moveTo(x0, y1 - corner); ctx.lineTo(x0, y1); ctx.lineTo(x0 + corner, y1);
+          ctx.moveTo(x1 - corner, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - corner);
+          ctx.stroke();
+        } else {
+          // Горизонтальная линия окклюзии при моргании
+          ctx.beginPath();
+          ctx.moveTo(cx - boxR * 1.5, cy);
+          ctx.lineTo(cx + boxR * 1.5, cy);
+          ctx.stroke();
+        }
+
+        // Тонкая выноска и статус
+        const labelX = clamp(pupilScreenX + boxR + 18, 20, W - 150);
+        const labelY = clamp(pupilScreenY - boxR * 0.55, 24, H - 24);
+        ctx.font = `400 10px "JetBrains Mono", Consolas, monospace`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = `rgba(232, 224, 236, ${(0.72 * hudAlpha).toFixed(3)})`;
+        const statusText = isBlink
+          ? 'IRIS_LOCK // OCCLUDED'
+          : (zoomT > 0.08 ? 'OPTIC_SYNC // ENTER' : `PUPIL_TRACK // ${(0.82 + 0.14 * Math.sin(t * 2.1)).toFixed(2)}`);
+        ctx.fillText(statusText, labelX, labelY);
+      }
+
+      ctx.restore();
+    }
 
     /* --- Драматургия первых 7.5 секунд --- */
     const T_APPEAR_END  = 0.70;
@@ -1875,6 +2148,29 @@
       }
       birds.length = bWrite;
 
+      // Золотые падающие звёзды (метеоры)
+      if (meteors.length > 0) {
+        let mWrite = 0;
+        for (let i = 0; i < meteors.length; i++) {
+          const m = meteors[i];
+          m.age += realDt;
+          if (m.age >= m.life) continue;
+          m.x += m.vx * realDt;
+          m.y += m.vy * realDt;
+          const fade = Math.sin((m.age / m.life) * Math.PI);
+          ctx.fillStyle = `rgba(252, 236, 184, ${(fade * 0.95 * calmAlpha).toFixed(3)})`;
+          ctx.fillText('*', m.x, m.y);
+          for (let t = 1; t <= 5; t++) {
+            const tx = m.x - m.vx * 0.014 * t;
+            const ty = m.y - m.vy * 0.014 * t;
+            ctx.fillStyle = `rgba(238, 206, 134, ${(fade * (1 - t * 0.18) * 0.75 * calmAlpha).toFixed(3)})`;
+            ctx.fillText(t < 3 ? '-' : '.', tx, ty);
+          }
+          meteors[mWrite++] = m;
+        }
+        meteors.length = mWrite;
+      }
+
       const hillShiftX = parallaxX * 0.14;
       const hR = curSky.hillColor[0] | 0, hG = curSky.hillColor[1] | 0, hB = curSky.hillColor[2] | 0;
       for (let i = 0; i < hillCols.length; i++) {
@@ -2796,6 +3092,8 @@
       if (entered) return;
       entered = true;
       timeline = 0.0;
+      eyeTime = 0.0;
+      eyeDone = prefersReducedMotion;
       birthWaveFired = false;
       heroDetachedFired = false;
       heroPollenSpawned = 0;
@@ -2810,6 +3108,7 @@
       entryVeil.classList.add('is-gone');
 
       const audioOn = audioEngine.enableOnRitual();
+      if (!eyeDone) audioEngine.triggerEyeOpen();
       const btnA = document.getElementById('btn-audio');
       if (btnA) {
         btnA.classList.toggle('is-muted', !audioOn);
@@ -2828,7 +3127,8 @@
     }
 
     function hardResetToAct1() {
-      timeline = 0.0; morph = 0.0; flowerReleased = false;
+      timeline = 0.0; eyeTime = 0.0; eyeDone = prefersReducedMotion; morph = 0.0; flowerReleased = false;
+      if (!eyeDone) audioEngine.triggerEyeOpen();
       birthWaveFired = false; heroDetachedFired = false; heroPollenSpawned = 0;
       transitionSwellFired = false; bloomLayerSoundIdx = 0;
       firefliesSeededFromPollen = false;
@@ -2871,6 +3171,27 @@
       frameCount++;
 
       if (!entered) { renderEntryDot(gTime); return; }
+
+      // АКТ 0: Полноэкранный ASCII-глаз (наезд в зрачок -> плавный старт 3D-цветка)
+      if (!eyeDone) {
+        if (isResetting) {
+          resetFade += dt * 2.2;
+          if (resetFade >= 1.0) { hardResetToAct1(); isResetting = false; }
+        } else {
+          eyeTime += dt;
+          if (resetFade > 0) resetFade = Math.max(0, resetFade - dt * 1.8);
+        }
+        renderEyePrologue(eyeTime);
+        if (resetFade > 0.005) {
+          ctx.fillStyle = `rgba(4, 4, 6, ${clamp(resetFade, 0, 1).toFixed(3)})`;
+          ctx.fillRect(0, 0, W, H);
+        }
+        if (eyeTime >= T_EYE_DURATION) {
+          eyeDone = true;
+          timeline = 0.0;
+        }
+        return;
+      }
 
       blendSkyPalette(dt);
 
@@ -3068,7 +3389,14 @@
       enter: enterExperience,
       isEntered: () => entered,
       replay,
-      cycleSkyMode
+      cycleSkyMode,
+      spawnMeteor,
+      triggerManualGust() {
+        if (!entered || morph < 0.70) return;
+        activeGust = { startTime: gTime, visualDelay: 0.25, duration: 3.6, strength: 1.25 };
+        audioEngine.triggerWindGust(holdAmount);
+        nextGustTime = gTime + 9.0;
+      }
     };
   })();
 
@@ -3079,6 +3407,8 @@
     document.getElementById('btn-enter').addEventListener('click', () => engine.enter());
     document.getElementById('btn-replay').addEventListener('click', () => engine.replay());
     document.getElementById('btn-sky-mode').addEventListener('click', () => engine.cycleSkyMode());
+    const windBtn = document.getElementById('btn-wind');
+    if (windBtn) windBtn.addEventListener('click', () => engine.triggerManualGust());
 
     const audioBtn = document.getElementById('btn-audio');
     audioBtn.addEventListener('click', () => {
@@ -3101,6 +3431,11 @@
         audioBtn.setAttribute('aria-pressed', String(on));
       }
       if (k === 't' || k === 'е') engine.cycleSkyMode();
+      if (k === 'g' || k === 'п') engine.spawnMeteor();
+      if (e.key === ' ' && engine.isEntered()) {
+        e.preventDefault();
+        engine.triggerManualGust();
+      }
     });
   }
 
