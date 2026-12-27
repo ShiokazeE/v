@@ -1,138 +1,104 @@
-<!DOCTYPE html>
-<html lang="ru">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>shiokaze</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e8eae5">
+  <meta name="description" content="SHIOKAZE — an independent digital identity.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="SHIOKAZE">
+  <meta property="og:description" content="An independent digital identity.">
+  <meta name="twitter:card" content="summary">
+  <title>SHIOKAZE — digital identity</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
 </head>
 <body>
+  <div class="pointer-light" aria-hidden="true"></div>
+  <div class="print-grain" aria-hidden="true"></div>
 
-  <!-- ЕДИНЫЙ ПОЛНОЭКРАННЫЙ ХОЛСТ (Акт 0: Глаз -> Акт I: 3D-Цветок -> Акт II: Поле) -->
-  <canvas id="scene-canvas" aria-label="Интерактивная ASCII-сцена"></canvas>
+  <main class="page">
+    <section class="hero" aria-labelledby="identity-title">
+      <figure class="print-fragment" aria-hidden="true">
+        <svg viewBox="0 0 150 190" fill="none">
+          <path d="M75 10C57 34 28 46 22 77c-7 35 20 57 53 99 33-42 60-64 53-99C122 46 93 34 75 10Z" stroke="currentColor" stroke-width=".8"/>
+          <path d="M75 25 75 158M36 73c19 4 31 16 39 34 8-18 20-30 39-34M47 111c12 3 21 11 28 23 7-12 16-20 28-23" stroke="currentColor" stroke-width=".65"/>
+          <circle cx="75" cy="93" r="7" stroke="currentColor" stroke-width=".8"/>
+          <path d="M12 174h126M19 180h112" stroke="currentColor" stroke-width=".55"/>
+        </svg>
+      </figure>
 
-  <!-- РИТУАЛ ВХОДА -->
-  <section class="entry-veil" id="entry-veil" aria-label="Вход в сцену">
-    <div class="entry-spacer" aria-hidden="true"></div>
-    <button type="button" id="btn-enter" class="entry-btn">[ открыть глаза ]</button>
-    <div class="entry-sub">лучше в наушниках · enter / space</div>
-  </section>
+      <figure class="poster" id="poster" aria-label="Original abstract cyber-organic emblem printed on a paper surface">
+        <div class="poster-stock" aria-hidden="true"></div>
+        <svg class="sigil" viewBox="0 0 520 650" role="img" aria-labelledby="sigil-title sigil-desc">
+          <title id="sigil-title">Abstract cyber-organic emblem</title>
+          <desc id="sigil-desc">An original composition of fine mechanical arcs and organic flowing forms.</desc>
+          <defs>
+            <linearGradient id="petal-fill" x1="90" y1="70" x2="420" y2="580" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#9db8b0" stop-opacity=".36"/>
+              <stop offset=".52" stop-color="#8ba8a3" stop-opacity=".12"/>
+              <stop offset="1" stop-color="#8ba8a3" stop-opacity=".02"/>
+            </linearGradient>
+            <linearGradient id="ink-line" x1="112" y1="70" x2="410" y2="580" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#263d3c"/>
+              <stop offset="1" stop-color="#819b96"/>
+            </linearGradient>
+          </defs>
+          <g stroke="#344b49" stroke-width=".8" opacity=".55">
+            <path d="M260 35c-91 45-152 131-158 224-8 119 74 245 158 350 84-105 166-231 158-350C412 166 351 80 260 35Z"/>
+            <path d="M260 68c-67 43-113 106-121 185-12 115 56 222 121 304 65-82 133-189 121-304-8-79-54-142-121-185Z" stroke-dasharray="2 7"/>
+            <path d="M260 20v605M105 325h310" stroke-dasharray="1 8"/>
+            <path d="M145 133 375 517M375 133 145 517" stroke-dasharray="1 10" opacity=".4"/>
+          </g>
+          <g fill="url(#petal-fill)" stroke="url(#ink-line)" stroke-width="1.3">
+            <path d="M259 78c-61 63-89 126-78 189 8 45 42 79 79 106 37-27 71-61 79-106 11-63-17-126-80-189Z"/>
+            <path d="M256 191c-77 16-131 54-150 109-13 39 3 78 35 107 47-5 91-25 119-61 36-45 33-100-4-155Z"/>
+            <path d="M264 191c77 16 131 54 150 109 13 39-3 78-35 107-47-5-91-25-119-61-36-45-33-100 4-155Z"/>
+            <path d="M258 366c-49 37-76 80-74 125 1 32 23 61 74 91 51-30 73-59 74-91 2-45-25-88-74-125Z"/>
+          </g>
+          <g fill="none" stroke="#263b3a" stroke-width="1.1" stroke-linecap="round">
+            <path d="M260 66c-5 94-4 197 0 306 4 104 3 160 0 208"/>
+            <path d="M260 110c-26 50-37 88-31 125 5 31 19 53 31 73 12-20 26-42 31-73 6-37-5-75-31-125Z"/>
+            <path d="M260 311c-62-49-103-85-126-126M260 311c62-49 103-85 126-126"/>
+            <path d="M260 384c-48-8-83 4-108 33M260 384c48-8 83 4 108 33"/>
+            <path d="M184 491c25-26 48-38 76-40 28 2 51 14 76 40M206 532c18-12 35-18 54-18s36 6 54 18"/>
+            <path d="M148 255c31 14 57 35 77 64M372 255c-31 14-57 35-77 64" stroke-width=".8"/>
+          </g>
+          <g fill="#76948e">
+            <circle cx="260" cy="311" r="5"/>
+            <circle cx="184" cy="491" r="2.5"/>
+            <circle cx="336" cy="491" r="2.5"/>
+            <circle cx="260" cy="514" r="2.5"/>
+          </g>
+          <g stroke="#617b77" stroke-width=".8" opacity=".75">
+            <path d="M86 325h31m286 0h31M260 14v23m0 576v23"/>
+            <path d="M104 110l16 16m280 0 16-16M104 540l16-16m280 0 16 16"/>
+          </g>
+        </svg>
+        <span class="poster-edge" aria-hidden="true"></span>
+      </figure>
 
-  <!-- АКТ II: ВИЗИТКА В НЕБЕ НАД ПОЛЕМ -->
-  <main class="folio-layer" id="folio-layer" aria-label="Визитка">
-    <div class="folio-wrap">
-      <article class="folio-card" id="folio-card">
-        <header class="folio-head">
-          <div class="folio-title-group">
-            <h1 class="folio-name" id="view-name" title="Двойной клик — падающая звезда">shiokaze</h1>
-            <span class="folio-status" id="folio-status" title="Локальное время"><span class="status-dot"></span><span id="live-clock">--:--</span></span>
-          </div>
-          <p class="folio-role" id="view-subtitle">dev · tools · dark minimalism</p>
-        </header>
+      <div class="identity-copy">
+        <h1 class="wordmark" id="identity-title">SHIOKAZE</h1>
+        <blockquote class="quote">
+          <span class="quote-mark" aria-hidden="true">“</span>
+          <p>Used to always give a fuck ’bout what they think</p>
+        </blockquote>
+      </div>
+      <span class="ink-orbit ink-orbit--one" aria-hidden="true"></span>
+      <span class="ink-orbit ink-orbit--two" aria-hidden="true"></span>
+    </section>
 
-        <p class="folio-bio" id="view-bio">Делаю минималистичные веб-страницы и небольшие утилиты.
-Люблю тёмную эстетику, тишину и внимание к деталям.</p>
-
-        <!-- Проект и девайсы -->
-        <section class="folio-projects" id="view-projects" aria-label="Проект и девайсы">
-          <div class="proj-row" data-silhouette="tower">
-            <button type="button" class="proj-trigger" aria-expanded="false">
-              <span class="proj-left">
-                <span class="proj-year">2026</span>
-                <span class="proj-title">Barotrauma-Mod-Manager</span>
-              </span>
-              <span class="proj-tag">python · tool</span>
-            </button>
-            <div class="proj-expand">
-              <div class="proj-expand-inner">
-                <div class="proj-details">
-                  <p class="proj-desc">Менеджер модов для Barotrauma с загрузкой коллекций Steam Workshop, пресетами, сортировкой приоритетов и проверкой XML-конфликтов.</p>
-                  <a class="proj-link" href="https://github.com/ShiokazeE/Barotrauma-Mod-Manager" target="_blank" rel="noopener noreferrer">github ↗</a>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="proj-row is-device" data-silhouette="lighthouse" data-device-img="mouse.png" data-device-name="A7 V3 Ultra+" data-device-sub="мышь · 2.4GHz · wireless">
-            <button type="button" class="proj-trigger" aria-expanded="false">
-              <span class="proj-left">
-                <span class="proj-year">gear</span>
-                <span class="proj-title">A7 V3 Ultra+</span>
-              </span>
-              <span class="proj-tag">мышь · 2.4GHz</span>
-            </button>
-            <div class="proj-expand mobile-only">
-              <div class="proj-expand-inner">
-                <div class="device-inline-preview">
-                  <img src="mouse.png" alt="A7 V3 Ultra+" loading="lazy">
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="proj-row is-device" data-silhouette="pylon" data-device-img="keyboard.png" data-device-name="G75 Pro" data-device-sub="клавиатура · 75% · wired">
-            <button type="button" class="proj-trigger" aria-expanded="false">
-              <span class="proj-left">
-                <span class="proj-year">gear</span>
-                <span class="proj-title">G75 Pro</span>
-              </span>
-              <span class="proj-tag">клавиатура · 75%</span>
-            </button>
-            <div class="proj-expand mobile-only">
-              <div class="proj-expand-inner">
-                <div class="device-inline-preview">
-                  <img src="keyboard.png" alt="G75 Pro" loading="lazy">
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Рабочие соцсети и почта -->
-        <footer class="folio-contacts">
-          <a href="https://github.com/ShiokazeE" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="pylon">
-            <span class="c-label">github</span>
-          </a>
-          <a href="https://t.me/s_k4ze" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="dish">
-            <span class="c-label">telegram</span>
-          </a>
-          <a href="https://steamcommunity.com/id/shiokazeIII/" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="lighthouse">
-            <span class="c-label">steam</span>
-          </a>
-          <a href="https://discord.com/users/912747427465928754" target="_blank" rel="noopener noreferrer" class="contact-item" data-silhouette="tower">
-            <span class="c-label">discord</span>
-          </a>
-          <button type="button" id="btn-copy-email" class="contact-item" data-email="temaneki000@gmail.com" data-silhouette="tree">
-            <span class="c-label">email</span>
-            <span id="view-email">temaneki000@gmail.com</span>
-          </button>
-        </footer>
-      </article>
-
-      <!-- Всплывающая карточка превью девайса (десктоп, с мягким 3D-наклоном) -->
-      <aside class="device-preview" id="device-preview" aria-hidden="true">
-        <div class="device-preview-stage">
-          <img id="device-preview-img" src="" alt="">
-        </div>
-        <div class="device-preview-meta">
-          <span class="device-preview-name" id="device-preview-name"></span>
-          <span class="device-preview-sub" id="device-preview-sub"></span>
-        </div>
-      </aside>
-    </div>
+    <footer class="footer">
+      <p class="music-note"><span class="music-label">Music</span><span class="music-title">Dior</span></p>
+      <nav class="socials" aria-label="Social profiles">
+        <a href="https://github.com/ShiokazeE" target="_blank" rel="noopener noreferrer" aria-label="GitHub profile, opens in a new tab">GitHub<span aria-hidden="true">↗</span></a>
+        <a href="https://t.me/s_k4ze" target="_blank" rel="noopener noreferrer" aria-label="Telegram profile, opens in a new tab">Telegram<span aria-hidden="true">↗</span></a>
+        <a href="https://steamcommunity.com/id/shiokazeIII/" target="_blank" rel="noopener noreferrer" aria-label="Steam profile, opens in a new tab">Steam<span aria-hidden="true">↗</span></a>
+        <a href="https://discord.com/users/912747427465928754" target="_blank" rel="noopener noreferrer" aria-label="Discord profile, opens in a new tab">Discord<span aria-hidden="true">↗</span></a>
+      </nav>
+    </footer>
   </main>
-
-  <!-- ТИХИЕ ИКОНКИ В ПРАВОМ НИЖНЕМ УГЛУ (ТОЛЬКО В АКТЕ II) -->
-  <nav class="corner-controls" id="corner-controls" aria-label="Управление сценой">
-    <button type="button" id="btn-wind" class="corner-btn" title="Порыв ветра (Space)">≈</button>
-    <button type="button" id="btn-replay" class="corner-btn" title="Заново (R)">↻</button>
-    <button type="button" id="btn-audio" class="corner-btn" title="Звук (M)" aria-pressed="false">♪</button>
-    <button type="button" id="btn-sky-mode" class="corner-btn" title="Время суток (T)">◐</button>
-  </nav>
-
-  <!-- ТИХОЕ УВЕДОМЛЕНИЕ -->
-  <div class="toast-note" id="toast-note" role="status" aria-live="polite"></div>
-
-  <script defer src="app.js"></script>
 </body>
 </html>
