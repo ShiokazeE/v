@@ -21,6 +21,7 @@
 
 html {
   min-width: 320px;
+  overflow-x: clip;
   min-height: 100%;
   background: var(--paper);
 }
@@ -83,7 +84,7 @@ body {
   position: relative;
   flex: 1 0 auto;
   min-height: min(690px, calc(100svh - 150px));
-  overflow: visible;
+  overflow: clip;
 }
 
 .identity-copy {
@@ -102,7 +103,7 @@ body {
   margin: 0;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: clamp(6.2rem, 14.7vw, 17.4rem);
+  font-size: clamp(6.2rem, 12.2vw, 14rem);
   font-weight: 900;
   letter-spacing: -.105em;
   line-height: .78;
@@ -147,7 +148,7 @@ body {
   position: absolute;
   z-index: 1;
   top: 1.5%;
-  right: 10.5%;
+  right: 5%;
   display: grid;
   width: clamp(285px, 30vw, 455px);
   aspect-ratio: .755;
@@ -388,9 +389,12 @@ body {
 }
 
 @media (max-width: 1100px) {
+  .wordmark {
+    font-size: clamp(5.2rem, 11vw, 7.25rem);
+  }
   .poster {
-    right: 6%;
-    width: clamp(260px, 32vw, 355px);
+    right: 4%;
+    width: clamp(230px, 30vw, 320px);
   }
   .print-fragment {
     left: 3%;
